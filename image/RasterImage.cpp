@@ -323,6 +323,7 @@ RasterImage::LookupFrame(const IntSize& aSize,
     return DrawableSurface();
   }
 
+  bool ranSync = false;
   if (result.Type() == MatchType::NOT_FOUND ||
       result.Type() == MatchType::SUBSTITUTE_BECAUSE_NOT_FOUND ||
       ((aFlags & FLAG_SYNC_DECODE) && !result)) {
@@ -334,10 +335,15 @@ RasterImage::LookupFrame(const IntSize& aSize,
                !mAnimationState || mAnimationState->KnownFrameCount() < 1,
                "Animated frames should be locked");
 
-    Decode(requestedSize, aFlags, aPlaybackType);
+    DecodeInternal(requestedSize, aFlags, aPlaybackType, ranSync);
 
-    // If we can sync decode, we should already have the frame.
-    if (aFlags & FLAG_SYNC_DECODE) {
+    // If the decode actually ran on this thread -- either because the caller
+    // demanded it, or because ImageLib judged it cheap enough -- the frame
+    // should be in the cache now, so look it up again instead of reporting
+    // NOT_READY and forcing a repaint. We also look up again for a hard
+    // FLAG_SYNC_DECODE that had to be deferred for lack of source data, which
+    // is the pre-existing behaviour.
+    if (ranSync || (aFlags & FLAG_SYNC_DECODE)) {
       result = LookupFrameInternal(requestedSize, aFlags, aPlaybackType);
     }
   }
@@ -1138,7 +1144,10 @@ RasterImage::RequestDecodeForSize(const IntSize& aSize, uint32_t aFlags)
   return NS_OK;
 }
 
-static void
+/**
+ * @return true if the decode actually ran on the calling thread.
+ */
+static bool
 LaunchDecodingTask(IDecodingTask* aTask,
                    RasterImage* aImage,
                    uint32_t aFlags,
@@ -1151,21 +1160,23 @@ LaunchDecodingTask(IDecodingTask* aTask,
         js::ProfileEntry::Category::GRAPHICS,
         "%s", aImage->GetURIString().get());
       DecodePool::Singleton()->SyncRunIfPossible(aTask);
-      return;
+      return true;
     }
 
     if (aFlags & imgIContainer::FLAG_SYNC_DECODE_IF_FAST) {
       PROFILER_LABEL_PRINTF("DecodePool", "SyncRunIfPreferred",
         js::ProfileEntry::Category::GRAPHICS,
         "%s", aImage->GetURIString().get());
-      DecodePool::Singleton()->SyncRunIfPreferred(aTask);
-      return;
+      // The pool decides whether this is actually cheap enough to run here; if
+      // it isn't, it has already queued the task and we must not claim we ran.
+      return DecodePool::Singleton()->SyncRunIfPreferred(aTask);
     }
   }
 
   // Perform an async decode. We also take this path if we don't have all the
   // source data yet, since sync decoding is impossible in that situation.
   DecodePool::Singleton()->AsyncRun(aTask);
+  return false;
 }
 
 NS_IMETHODIMP
@@ -1173,7 +1184,19 @@ RasterImage::Decode(const IntSize& aSize,
                     uint32_t aFlags,
                     PlaybackType aPlaybackType)
 {
+  bool ranSync = false;
+  return DecodeInternal(aSize, aFlags, aPlaybackType, ranSync);
+}
+
+nsresult
+RasterImage::DecodeInternal(const IntSize& aSize,
+                            uint32_t aFlags,
+                            PlaybackType aPlaybackType,
+                            bool& aRanSync)
+{
   MOZ_ASSERT(NS_IsMainThread());
+
+  aRanSync = false;
 
   if (mError) {
     return NS_ERROR_FAILURE;
@@ -1243,7 +1266,7 @@ RasterImage::Decode(const IntSize& aSize,
   mDecodeCount++;
 
   // We're ready to decode; start the decoder.
-  LaunchDecodingTask(task, this, aFlags, mHasSourceData);
+  aRanSync = LaunchDecodingTask(task, this, aFlags, mHasSourceData);
   return NS_OK;
 }
 

@@ -176,6 +176,16 @@ public:
                          ElementDependentRuleProcessorData* aData,
                          NodeMatchContext& aNodeMatchContext);
 
+  /**
+   * @return false if no rule in this hash can possibly match @aElement, so the
+   *         caller can skip EnumerateAllRules() altogether.  A true return only
+   *         means a rule might match; the selector still has to be tested.
+   *
+   * This probes the same buckets as EnumerateAllRules(), so a false return
+   * means the enumeration would have found nothing to walk.
+   */
+  bool MightMatch(Element* aElement);
+
   size_t SizeOfExcludingThis(MallocSizeOf aMallocSizeOf) const;
   size_t SizeOfIncludingThis(MallocSizeOf aMallocSizeOf) const;
 

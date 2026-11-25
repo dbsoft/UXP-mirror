@@ -1598,6 +1598,51 @@ ContentEnumFunc(const RuleValue& value,
   }
 }
 
+bool
+RuleHash::MightMatch(Element* aElement)
+{
+  // Mirrors the bucket probes in EnumerateAllRules(), in the same order, but
+  // stops at the first hit instead of collecting the lists.  Every rule is
+  // reachable through exactly one of these buckets, so reaching the end means
+  // the enumeration would have had nothing to do.
+
+  if (mUniversalRules.Length() != 0) {
+    return true;
+  }
+
+  const int32_t nameSpace = aElement->GetNameSpaceID();
+  if (kNameSpaceID_Unknown != nameSpace && mNameSpaceTable.EntryCount() > 0 &&
+      mNameSpaceTable.Search(NS_INT32_TO_PTR(nameSpace))) {
+    return true;
+  }
+
+  if (mTagTable.EntryCount() > 0 &&
+      mTagTable.Search(aElement->NodeInfo()->NameAtom())) {
+    return true;
+  }
+
+  if (mIdTable.EntryCount() > 0) {
+    if (nsIAtom* id = aElement->GetID()) {
+      if (mIdTable.Search(id)) {
+        return true;
+      }
+    }
+  }
+
+  if (mClassTable.EntryCount() > 0) {
+    if (const nsAttrValue* classList = aElement->GetClasses()) {
+      const int32_t classCount = classList->GetAtomCount();
+      for (int32_t index = 0; index < classCount; ++index) {
+        if (mClassTable.Search(classList->AtomAt(index))) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
 void
 RuleHash::EnumerateAllRules(Element* aElement,
                             ElementDependentRuleProcessorData* aData,
@@ -1935,6 +1980,10 @@ RuleCascadeData::RulesMatching(ElementRuleProcessorData* aData)
   if (aData->mTreeMatchContext.mForAssignedSlot) {
     targetElement = aData->mElement->GetAssignedSlot()->AsElement();
   }
+  // Cheap out before the enumeration if this layer has nothing for the element.
+  if (!mRuleHash.MightMatch(targetElement)) {
+    return;
+  }
   mRuleHash.EnumerateAllRules(targetElement, aData, nodeContext);
 }
 
@@ -1944,7 +1993,7 @@ RuleCascadeData::RulesMatching(PseudoElementRuleProcessorData* aData)
   RuleHash* ruleHash =
     mPseudoElementRuleHashes[static_cast<CSSPseudoElementTypeBase>(
       aData->mPseudoType)];
-  if (ruleHash) {
+  if (ruleHash && ruleHash->MightMatch(aData->mElement)) {
     NodeMatchContext nodeContext(
       EventStates(), nsCSSRuleUtils::IsLink(aData->mElement));
     ruleHash->EnumerateAllRules(aData->mElement, aData, nodeContext);

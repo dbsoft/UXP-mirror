@@ -280,9 +280,10 @@ private:
    *
    * If @aFlags specifies FLAG_SYNC_DECODE and we already have all the image
    * data, we'll attempt a sync decode if no matching surface is found. If
-   * FLAG_SYNC_DECODE was not specified and no matching surface was found, we'll
-   * kick off an async decode so that the surface is (hopefully) available next
-   * time it's requested.
+   * FLAG_SYNC_DECODE_IF_FAST is specified, we'll attempt a sync decode if
+   * ImageLib estimates that one can be completed cheaply. If neither flag was
+   * specified and no matching surface was found, we'll kick off an async decode
+   * so that the surface is (hopefully) available next time it's requested.
    *
    * @return a drawable surface, which may be empty if the requested surface
    *         could not be found.
@@ -341,6 +342,19 @@ private:
   NS_IMETHOD Decode(const gfx::IntSize& aSize,
                     uint32_t aFlags,
                     PlaybackType aPlaybackType);
+
+  /**
+   * As Decode(), but reports through @aRanSync whether the decode actually ran
+   * synchronously on the calling thread rather than being handed to the decode
+   * pool. Callers that can make use of the frame immediately use this to decide
+   * whether a re-lookup is worthwhile; it must be an out-param rather than
+   * state on the image, because a synchronous decode re-enters LookupFrame via
+   * its own notifications.
+   */
+  nsresult DecodeInternal(const gfx::IntSize& aSize,
+                          uint32_t aFlags,
+                          PlaybackType aPlaybackType,
+                          bool& aRanSync);
 
   /**
    * Creates and runs a metadata decoder, either synchronously or

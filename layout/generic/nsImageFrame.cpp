@@ -1560,7 +1560,17 @@ nsDisplayImage::Paint(nsDisplayListBuilder* aBuilder,
 {
   uint32_t flags = imgIContainer::FLAG_NONE;
   if (aBuilder->ShouldSyncDecodeImages()) {
+    // The caller needs the frame to exist before we return, so decode whatever
+    // the cost.
     flags |= imgIContainer::FLAG_SYNC_DECODE;
+  } else if (mImage->GetType() == imgIContainer::TYPE_RASTER) {
+    // Decode-on-draw. Ask for a sync decode only if ImageLib reckons one can be
+    // finished cheaply; otherwise the decode goes to the decode pool and we get
+    // repainted when it lands, which keeps image-heavy pages off the main
+    // thread. Vector images rasterize inline either way and this flag would
+    // only push their nested images onto async decodes, so they stay on the
+    // hard-sync path.
+    flags |= imgIContainer::FLAG_SYNC_DECODE_IF_FAST;
   }
   if (aBuilder->IsPaintingToWindow()) {
     flags |= imgIContainer::FLAG_HIGH_QUALITY_SCALING;

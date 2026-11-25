@@ -66,8 +66,10 @@ public:
    * itself to make this decision; @see IDecodingTask::ShouldPreferSyncRun(). If
    * @aTask doesn't prefer it, just run @aTask asynchronously and return
    * immediately.
+   *
+   * @return true if @aTask actually ran on the calling thread.
    */
-  void SyncRunIfPreferred(IDecodingTask* aTask);
+  bool SyncRunIfPreferred(IDecodingTask* aTask);
 
   /**
    * Run @aTask synchronously. This does not guarantee that @aTask will complete

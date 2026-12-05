@@ -369,7 +369,7 @@ MSG_DEF(JSMSG_ESCAPED_KEYWORD,         0, JSEXN_SYNTAXERR, "keywords must be wri
 MSG_DEF(JSMSG_FIELDS_NOT_SUPPORTED,    0, JSEXN_SYNTAXERR, "fields are not currently supported")
 MSG_DEF(JSMSG_ILLEGAL_PRIVATE_NAME,    0, JSEXN_SYNTAXERR, "private names aren't valid in this context")
 MSG_DEF(JSMSG_UNDECLARED_PRIVATE_NAME, 1, JSEXN_SYNTAXERR, "private name {0} must be declared in an enclosing class")
-MSG_DEF(JSMSG_DUPLICATE_PRIVATE_NAME,  1, JSEXN_SYNTAXERR, "private name #{} is already declared")
+MSG_DEF(JSMSG_DUPLICATE_PRIVATE_NAME,  1, JSEXN_SYNTAXERR, "private name {0} is already declared")
 MSG_DEF(JSMSG_PRIVATE_NAME_OUTSIDE_CLASS, 0, JSEXN_SYNTAXERR, "private name declaration outside of a class body")
 MSG_DEF(JSMSG_PRIVATE_NAME_NOT_IN,     0, JSEXN_SYNTAXERR, "private name must be followed by 'in'")
 

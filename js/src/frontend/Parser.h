@@ -1687,16 +1687,15 @@ FOR_EACH_PARSENODE_SUBCLASS(DECLARE_TYPE)
                       MutableHandleAtom propAtom);
     // Innermost enclosing class body, looking out through nested functions.
     ParseContext::ClassStatement* findEnclosingClassStatement(ParseContext* pc);
-    bool newPrivateNameKey(JSAtom* atom, PropertyName** out);
-    // Monotonic across the whole parse so private keys never collide between
-    // classes that happen to use the same source name.
-    uint32_t privateNameCounter = 0;
+    // Derived from the source offset of the first use, so it is stable across
+    // reparse: the full parse that replaces an aborted syntax parse mints the
+    // same atom instead of orphaning the first set.
+    bool newPrivateNameKey(JSAtom* atom, uint32_t offset, PropertyName** out);
     // Declares `atom` in the innermost class body, minting a unique key.
     // Returns a null PrivateName on error or with no enclosing class.
     PrivateName declarePrivateName(JSAtom* atom);
     // Resolves a private-name reference against the enclosing class bodies.
-    PrivateName lookupPrivateName(JSAtom* atom);    // Current token's atom, or its unique key if it is a private name.
-    JSAtom* currentPropertyNameAtom(JSAtom* atom);
+    PrivateName lookupPrivateName(JSAtom* atom);
     Node propertyOrMethodName(YieldHandling yieldHandling,
                               PropertyNameContext propertyNameContext,
                               const mozilla::Maybe<DeclarationKind>& maybeDecl, ListNodeType propList,

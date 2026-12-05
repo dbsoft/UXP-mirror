@@ -23,7 +23,7 @@ struct PrivateName
     uint32_t pos;       // Offset of the first use or declaration.
     bool declared;      // False while the name is only provisionally declared.
 
-    PrivateName() : atom(nullptr), key(nullptr) {}
+    PrivateName() : atom(nullptr), key(nullptr), pos(0), declared(false) {}
     PrivateName(JSAtom* atom, PropertyName* key) : atom(atom), key(key) {}
 
     bool isNull() const { return key == nullptr; }

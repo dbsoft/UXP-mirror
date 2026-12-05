@@ -10935,12 +10935,12 @@ Parser<ParseHandler>::propertyName(YieldHandling yieldHandling,
     }
 }
 
-// "#<n>#<name>" -> "#<name>", for function names and diagnostics.
+// "#<name>@<offset>" -> "#<name>", for function names and diagnostics.
 static JSAtom*
 PrivateNameDisplayAtom(ExclusiveContext* cx, JSAtom* key)
 {
     size_t idx = 1;
-    while (idx < key->length() && key->latin1OrTwoByteChar(idx) != '#')
+    while (idx < key->length() && key->latin1OrTwoByteChar(idx) != '@')
         idx++;
     if (idx == key->length())
         return key;
@@ -10981,6 +10981,15 @@ Parser<ParseHandler>::declarePrivateName(JSAtom* atom)
         return PrivateName();
     }
 
+    // Methods and field initializers are lazily parsed, and a lazy reparse has
+    // no ParseContext at all, so private names would be unresolvable there.
+    // Keep class bodies and their members in a single parse. This must happen
+    // before the reuse loop too: a forward reference lets the syntax parse
+    // succeed before we get here, and the resulting LazyScript would later be
+    // re-parsed with no ParseContext chain.
+    if (!abortIfSyntaxParser())
+        return PrivateName();
+
     // Already provisionally declared by an earlier use, or by the other half
     // of a getter/setter pair. Reuse the entry.
     for (PrivateName& pn : stmt->privateNames) {
@@ -10990,15 +10999,9 @@ Parser<ParseHandler>::declarePrivateName(JSAtom* atom)
         }
     }
 
-    // Methods and field initializers are lazily parsed, and a lazy reparse has
-    // no ParseContext at all, so private names would be unresolvable there.
-    // Keep class bodies and their members in a single parse.
-    if (!abortIfSyntaxParser())
-        return PrivateName();
-
     PrivateName pn;
     pn.atom = atom;
-    if (!newPrivateNameKey(atom, &pn.key))
+    if (!newPrivateNameKey(atom, pos().begin, &pn.key))
         return PrivateName();
     pn.pos = pos().begin;
     pn.declared = true;
@@ -11012,14 +11015,14 @@ Parser<ParseHandler>::declarePrivateName(JSAtom* atom)
 
 template <typename ParseHandler>
 bool
-Parser<ParseHandler>::newPrivateNameKey(JSAtom* atom, PropertyName** out)
+Parser<ParseHandler>::newPrivateNameKey(JSAtom* atom, uint32_t offset, PropertyName** out)
 {
     JSAutoByteString bytes;
     if (!AtomToPrintableString(context, atom, &bytes))
         return false;
 
     char buf[128];
-    int n = SprintfLiteral(buf, "%s~%u", bytes.ptr(), ++privateNameCounter);
+    int n = SprintfLiteral(buf, "%s@%u", bytes.ptr(), offset);
     if (n < 0 || size_t(n) >= sizeof(buf)) {
         ReportOutOfMemory(context);
         return false;
@@ -11037,6 +11040,10 @@ template <typename ParseHandler>
 PrivateName
 Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
 {
+    // Resolve outward through every enclosing class body before giving up: a
+    // class that does not declare the name may still legally use one from an
+    // enclosing class.
+    ParseContext::ClassStatement* innermost = nullptr;
     for (ParseContext* c = pc; c; c = c->privateNameOuter()) {
         for (ParseContext::Statement* stmt = c->innermostStatement();
              stmt; stmt = stmt->enclosing())
@@ -11044,26 +11051,35 @@ Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
             if (stmt->kind() != StatementKind::Class)
                 continue;
             ParseContext::ClassStatement& cs = stmt->as<ParseContext::ClassStatement>();
+            if (!innermost)
+                innermost = &cs;
             for (const PrivateName& pn : cs.privateNames) {
                 if (pn.atom == atom)
                     return pn;
             }
-            // Forward reference: the declaration comes later in the class
-            // body. Record it now and verify it at the end of the class.
-            PrivateName pn;
-            pn.atom = atom;
-            if (!newPrivateNameKey(atom, &pn.key))
-                return PrivateName();
-            pn.pos = pos().begin;
-            pn.declared = false;
-            if (!stmt->as<ParseContext::ClassStatement>().privateNames.append(pn)) {
-                ReportOutOfMemory(context);
-                return PrivateName();
-            }
-            return pn;
         }
     }
-    return PrivateName();
+    if (!innermost) {
+        // Lazily parsed bodies have no ParseContext chain. Abort so the
+        // enclosing unit is parsed in full rather than leaving behind a
+        // LazyScript that cannot resolve this name later.
+        abortIfSyntaxParser();
+        return PrivateName();
+    }
+
+    // Forward reference: the declaration comes later in this class body.
+    // Record it now and verify it at the end of the class.
+    PrivateName pn;
+    pn.atom = atom;
+    if (!newPrivateNameKey(atom, pos().begin, &pn.key))
+        return PrivateName();
+    pn.pos = pos().begin;
+    pn.declared = false;
+    if (!innermost->privateNames.append(pn)) {
+        ReportOutOfMemory(context);
+        return PrivateName();
+    }
+    return pn;
 }
 
 // True if `kind` can be the first token of a PropertyName.

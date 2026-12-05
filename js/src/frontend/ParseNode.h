@@ -926,6 +926,9 @@ class NullaryNode : public ParseNode
 
 class NameNode : public ParseNode
 {
+    // For PNK_PRIVATE_NAME only: the per-declaration unique property key.
+    JSAtom* privateKey_;
+
   protected:
     NameNode(ParseNodeKind kind, JSOp op, JSAtom* atom, ParseNode* initOrStmt, const TokenPos& pos)
       : ParseNode(kind, op, PN_NAME, pos)
@@ -949,6 +952,15 @@ class NameNode : public ParseNode
 #ifdef DEBUG
     void dump(int indent);
 #endif
+
+    JSAtom* privateKey() const {
+        MOZ_ASSERT(isPrivateName());
+        return privateKey_;
+    }
+    void setPrivateKey(JSAtom* key) {
+        MOZ_ASSERT(isPrivateName());
+        privateKey_ = key;
+    }
 
     JSAtom* atom() const {
         return pn_u.name.atom;

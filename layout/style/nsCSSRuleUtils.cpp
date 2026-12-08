@@ -5,6 +5,7 @@
 
 #include "nsCSSRuleUtils.h"
 
+#include "mozilla/dom/CustomElementRegistry.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/HTMLSlotElement.h"
 #include "mozilla/dom/ShadowRoot.h"
@@ -940,6 +941,17 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
           }
         } break;
 
+        case CSSPseudoClassType::defined: {
+          // https://dom.spec.whatwg.org/#concept-element-defined
+          // Anything that is not a custom element is defined.  A custom
+          // element is only defined once it has been successfully upgraded;
+          // upgrade candidates and failed upgrades are not.
+          CustomElementData* data = aElement->GetCustomElementData();
+          if (data && data->mState != CustomElementData::State::eCustom) {
+            return false;
+          }
+        } break;
+
         case CSSPseudoClassType::slotted: {
           if (aTreeMatchContext.mForAssignedSlot) {
             aTreeMatchContext.mForAssignedSlot = false;
@@ -1778,6 +1790,7 @@ nsCSSHasSelectorData::Branch::AddSelector(nsCSSSelector* aSelector)
         case CSSPseudoClassType::empty:
         case CSSPseudoClassType::mozOnlyWhitespace:
         case CSSPseudoClassType::mozEmptyExceptChildrenWithLocalname:
+        case CSSPseudoClassType::defined:
         case CSSPseudoClassType::root:
         case CSSPseudoClassType::scope:
         case CSSPseudoClassType::firstChild:

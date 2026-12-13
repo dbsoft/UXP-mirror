@@ -94,7 +94,7 @@ FetchDriver::Fetch(AbortSignal* aSignal, FetchDriverObserver* aObserver)
   // the operation.
   if (aSignal) {
     if (aSignal->Aborted()) {
-      Aborted();
+      RunAbortAlgorithm();
       return NS_OK;
     }
 
@@ -409,7 +409,8 @@ FetchDriver::FailWithNetworkError()
 #ifdef DEBUG
     mResponseAvailableCalled = true;
 #endif
-    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking);
+    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking,
+                             JS::UndefinedValue());
     mObserver = nullptr;
   }
   
@@ -779,7 +780,8 @@ FetchDriver::OnStopRequest(nsIRequest* aRequest,
       #endif
     }
 
-    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking);
+    mObserver->OnResponseEnd(FetchDriverObserver::eByNetworking,
+                             JS::UndefinedValue());
     mObserver = nullptr;
   }
 
@@ -910,13 +912,24 @@ FetchDriver::SetRequestHeaders(nsIHttpChannel* aChannel) const
   }
 }
 
-void FetchDriver::Aborted()
+void FetchDriver::RunAbortAlgorithm()
 {
+  FetchDriverAbortActions(Signal());
+}
+
+void FetchDriver::FetchDriverAbortActions(AbortSignalImpl* aSignalImpl)
+{
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
+
   if (mObserver) {
 #ifdef DEBUG
     mResponseAvailableCalled = true;
 #endif
-    mObserver->OnResponseEnd(FetchDriverObserver::eAborted);
+    JS::Value reason = JS::UndefinedValue();
+    if (aSignalImpl) {
+      reason = aSignalImpl->RawReason();
+    }
+    mObserver->OnResponseEnd(FetchDriverObserver::eAborted, reason);
     mObserver = nullptr;
   }
 

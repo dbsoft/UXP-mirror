@@ -35,6 +35,7 @@
 #include "mozilla/Attributes.h"
 #include "mozilla/dom/BlobBinding.h"
 #include "mozilla/dom/DOMError.h"
+#include "mozilla/dom/FetchStream.h"
 #include "mozilla/dom/FileBinding.h"
 #include "mozilla/dom/FileSystemUtils.h"
 #include "mozilla/dom/WorkerPrivate.h"
@@ -45,6 +46,79 @@
 
 namespace mozilla {
 namespace dom {
+
+// Holds the JS stream for one Stream() call and lets FetchStream find it
+// again. Traced from Blob, so the stream -> FetchStream -> holder -> stream
+// cycle is collectable.
+class BlobStreamHolder final : public FetchStreamHolder
+{
+public:
+  NS_DECL_CYCLE_COLLECTING_ISUPPORTS
+  NS_DECL_CYCLE_COLLECTION_SCRIPT_HOLDER_CLASS(BlobStreamHolder)
+
+  explicit BlobStreamHolder(Blob* aBlob)
+    : mBlob(aBlob)
+  {
+    mozilla::HoldJSObjects(this);
+  }
+
+  void
+  SetStream(JSContext* aCx, JS::Handle<JSObject*> aStream)
+  {
+    mStream = aStream;
+  }
+
+  // FetchStreamHolder
+  void
+  NullifyStream() override
+  {
+    mStream = nullptr;
+    if (mBlob) {
+      mBlob->ForgetStream(this);
+    }
+  }
+
+  void
+  MarkAsRead() override
+  {}
+
+  JSObject*
+  ReadableStreamBody() override
+  {
+    return mStream;
+  }
+
+  // AbortFollower; a blob stream is never aborted.
+  void
+  RunAbortAlgorithm() override
+  {}
+
+private:
+  ~BlobStreamHolder()
+  {
+    mozilla::DropJSObjects(this);
+  }
+
+  RefPtr<Blob> mBlob;
+  JS::Heap<JSObject*> mStream;
+};
+
+NS_IMPL_CYCLE_COLLECTION_CLASS(BlobStreamHolder)
+NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(BlobStreamHolder)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mBlob)
+  tmp->mStream = nullptr;
+NS_IMPL_CYCLE_COLLECTION_UNLINK_END
+NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(BlobStreamHolder)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mBlob)
+NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
+NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(BlobStreamHolder)
+  NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mStream)
+NS_IMPL_CYCLE_COLLECTION_TRACE_END
+NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(BlobStreamHolder)
+  NS_INTERFACE_MAP_ENTRY(nsISupports)
+NS_INTERFACE_MAP_END
+NS_IMPL_CYCLE_COLLECTING_ADDREF(BlobStreamHolder)
+NS_IMPL_CYCLE_COLLECTING_RELEASE(BlobStreamHolder)
 
 using namespace workers;
 
@@ -137,6 +211,7 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mParent)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mStreams)
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(Blob)
@@ -234,6 +309,8 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 #endif
 }
 
+Blob::~Blob() {}
+
 bool
 Blob::IsFile() const
 {
@@ -322,6 +399,47 @@ Blob::Slice(const Optional<int64_t>& aStart,
 
   RefPtr<Blob> blob = Blob::Create(mParent, impl);
   return blob.forget();
+}
+
+void
+Blob::ForgetStream(BlobStreamHolder* aHolder)
+{
+  mStreams.RemoveElement(aHolder);
+}
+
+JSObject*
+Blob::CreateStream(JSContext* aCx, ErrorResult& aRv)
+{
+  nsCOMPtr<nsIGlobalObject> global = do_QueryInterface(GetParentObject());
+  if (NS_WARN_IF(!global)) {
+    aRv.Throw(NS_ERROR_UNEXPECTED);
+    return nullptr;
+  }
+
+  AutoJSAPI jsapi;
+  if (NS_WARN_IF(!jsapi.Init(global))) {
+    aRv.Throw(NS_ERROR_UNEXPECTED);
+    return nullptr;
+  }
+  JSContext* cx = jsapi.cx();
+
+  nsCOMPtr<nsIInputStream> inputStream;
+  mImpl->GetInternalStream(getter_AddRefs(inputStream), aRv);
+  if (NS_WARN_IF(aRv.Failed())) {
+    return nullptr;
+  }
+
+  RefPtr<BlobStreamHolder> holder = new BlobStreamHolder(this);
+  mStreams.AppendElement(holder);
+
+  JS::Rooted<JSObject*> stream(cx);
+  FetchStream::Create(cx, holder, global, inputStream, &stream, aRv);
+  if (NS_WARN_IF(aRv.Failed())) {
+    return nullptr;
+  }
+
+  holder->SetStream(cx, stream);
+  return stream;
 }
 
 NS_IMETHODIMP

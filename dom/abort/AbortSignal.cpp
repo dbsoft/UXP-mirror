@@ -164,18 +164,66 @@ AbortSignalImpl::UnlinkFollowers()
 // AbortSignal
 // ----------------------------------------------------------------------------
 
+// Declared here rather than beside its definition further down: AbortSignal's
+// cycle collection macros below need the complete type in order to traverse
+// mTimeoutHandler, and without that edge the signal/handler pair is seen as
+// externally referenced and is never collected.
+class AbortTimeoutFires final : public nsITimerCallback
+                              , public nsITimeoutHandler
+{
+public:
+  NS_DECL_CYCLE_COLLECTING_ISUPPORTS
+  NS_DECL_CYCLE_COLLECTION_CLASS_AMBIGUOUS(AbortTimeoutFires, nsITimerCallback)
+  NS_DECL_NSITIMERCALLBACK
+
+  // nsITimeoutHandler
+  nsresult Call() override;
+  void GetLocation(const char** aFileName, uint32_t* aLineNo,
+                   uint32_t* aColumn) override;
+  void MarkForCC() override;
+
+  explicit AbortTimeoutFires(AbortSignal* aSignal)
+    : mSignal(aSignal)
+  {
+  }
+
+  // Called from AbortSignal's unlink and destructor.
+  void ForgetSignal() { mSignal = nullptr; }
+
+  RefPtr<AbortSignal> mSignal;
+
+private:
+  ~AbortTimeoutFires() {}
+
+  void Abort();
+};
+
 NS_IMPL_CYCLE_COLLECTION_CLASS(AbortSignal)
 
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED(AbortSignal,
                                                   DOMEventTargetHelper)
   AbortSignalImpl::Traverse(static_cast<AbortSignalImpl*>(tmp), cb);
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDependentSignals)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDependentOn)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mTimeoutHandler)
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED(AbortSignal,
                                                 DOMEventTargetHelper)
+  // Retract this from every parent before dropping the back-pointers, or the
+  // parent keeps a strong ref to an already-unlinked signal.
+  for (const RefPtr<AbortSignal>& parent : tmp->mDependentOn) {
+    for (uint32_t i = 0; i < parent->mDependentSignals.Length(); ) {
+      if (parent->mDependentSignals[i] == tmp) {
+        parent->mDependentSignals.RemoveElementAt(i);
+      } else {
+        ++i;
+      }
+    }
+  }
   AbortSignalImpl::Unlink(static_cast<AbortSignalImpl*>(tmp));
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mDependentSignals)
+  tmp->ReleaseTimeout();
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(AbortSignal)
@@ -218,33 +266,14 @@ AbortSignal::AbortSignal(nsIGlobalObject* aGlobalObject, SignalAborted aAborted,
 {
 }
 
-class AbortTimeoutFires final : public nsITimerCallback
-                              , public nsITimeoutHandler
-{
-public:
-  NS_DECL_ISUPPORTS
-  NS_DECL_NSITIMERCALLBACK
-
-  // nsITimeoutHandler
-  nsresult Call() override;
-  void GetLocation(const char** aFileName, uint32_t* aLineNo,
-                   uint32_t* aColumn) override;
-  void MarkForCC() override;
-
-  explicit AbortTimeoutFires(AbortSignal* aSignal)
-    : mSignal(aSignal)
-  {
-  }
-
-  RefPtr<AbortSignal> mSignal;
-
-private:
-  ~AbortTimeoutFires() {}
-
-  void Abort();
-};
-
 AbortSignal::~AbortSignal()
+{
+  ReleaseTimeout();
+  mozilla::DropJSObjects(this);
+}
+
+void
+AbortSignal::ReleaseTimeout()
 {
   if (mTimeoutTimer) {
     mTimeoutTimer->Cancel();
@@ -261,10 +290,9 @@ AbortSignal::~AbortSignal()
     mTimeoutId = 0;
   }
   if (mTimeoutHandler) {
-    mTimeoutHandler->mSignal = nullptr;
+    mTimeoutHandler->ForgetSignal();
     mTimeoutHandler = nullptr;
   }
-  mozilla::DropJSObjects(this);
 }
 
 JSObject*
@@ -283,7 +311,24 @@ AbortSignal::Abort(GlobalObject& aGlobal, JS::Handle<JS::Value> aReason)
   return abortSignal.forget();
 }
 
-NS_IMPL_ISUPPORTS(AbortTimeoutFires, nsITimerCallback, nsITimeoutHandler)
+NS_IMPL_CYCLE_COLLECTION_CLASS(AbortTimeoutFires)
+
+NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(AbortTimeoutFires)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mSignal)
+NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
+
+NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(AbortTimeoutFires)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mSignal)
+NS_IMPL_CYCLE_COLLECTION_UNLINK_END
+
+NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(AbortTimeoutFires)
+  NS_INTERFACE_MAP_ENTRY(nsITimerCallback)
+  NS_INTERFACE_MAP_ENTRY(nsITimeoutHandler)
+  NS_INTERFACE_MAP_ENTRY_AMBIGUOUS(nsISupports, nsITimerCallback)
+NS_INTERFACE_MAP_END
+
+NS_IMPL_CYCLE_COLLECTING_ADDREF(AbortTimeoutFires)
+NS_IMPL_CYCLE_COLLECTING_RELEASE(AbortTimeoutFires)
 
 NS_IMETHODIMP
 AbortTimeoutFires::Notify(nsITimer* aTimer)
@@ -321,6 +366,11 @@ AbortTimeoutFires::Abort()
   RefPtr<AbortSignal> signal = mSignal;
   mSignal = nullptr;
   if (!signal) {
+    return;
+  }
+
+  // UNLINK may already have torn the timeout down; nothing to abort then.
+  if (signal->Aborted()) {
     return;
   }
 
@@ -428,7 +478,14 @@ AbortSignal::MakeDependentOn(AbortSignal* aSignal)
 
   if (!aSignal->mDependentSignals.Contains(this)) {
     aSignal->mDependentSignals.AppendElement(this);
+    mDependentOn.AppendElement(aSignal);
   }
+}
+
+void
+AbortSignal::ForgetParent(AbortSignal* aParent)
+{
+  mDependentOn.RemoveElement(aParent);
 }
 
 // https://dom.spec.whatwg.org/#dom-abortsignal-throwifaborted
@@ -484,6 +541,12 @@ AbortSignal::SignalAbortWithDependents()
   // mDependentSignals can go away after this function.
   nsTArray<RefPtr<AbortSignal>> dependentSignals;
   dependentSignals.SwapElements(mDependentSignals);
+
+  // The swap empties the array these children point at, so drop the matching
+  // back-pointers now rather than leaving them dangling until the next unlink.
+  for (const RefPtr<AbortSignal>& dependentSignal : dependentSignals) {
+    dependentSignal->ForgetParent(this);
+  }
 
   if (!dependentSignals.IsEmpty()) {
     // (Prepare for step 4.1.1 which uses the reason of this. Cannot use

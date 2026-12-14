@@ -69,11 +69,19 @@ protected:
 
   void MakeDependentOn(AbortSignal* aSignal);
 
+  void ForgetParent(AbortSignal* aParent);
+
+  void ReleaseTimeout();
+
   void SignalAbortWithDependents() override;
 
   void RunAbortSteps() override;
 
   nsTArray<RefPtr<AbortSignal>> mDependentSignals;
+
+  // The signals this one is dependent on, mirroring their mDependentSignals so
+  // UNLINK can retract the entry instead of leaving a strong ref behind.
+  nsTArray<RefPtr<AbortSignal>> mDependentOn;
 
   // Windows get a timeout on their own timer queue, so that it is destroyed
   // along with the docshell; workers fall back to a plain timer.

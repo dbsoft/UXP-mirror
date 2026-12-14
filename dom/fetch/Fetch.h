@@ -253,6 +253,12 @@ public:
     mReadableStreamBody = nullptr;
     mReadableStreamReader = nullptr;
     mFetchStreamReader = nullptr;
+
+    // The body stream is gone, so the fetch signal has nothing left to abort.
+    // NullifyStream always runs on the target thread (the main-thread runnable
+    // in FetchStream::ReleaseObjects, or FetchStreamWorkerHolderShutdown on a
+    // worker), which is where mFollowers is owned.
+    Unfollow();
   }
 
   JSObject*

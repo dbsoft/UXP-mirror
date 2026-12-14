@@ -413,7 +413,10 @@ FetchDriver::FailWithNetworkError()
                              JS::UndefinedValue());
     mObserver = nullptr;
   }
-  
+
+  // Nothing left that could be aborted; stop retaining this driver.
+  Unfollow();
+
   mChannel = nullptr;
 }
 
@@ -785,6 +788,9 @@ FetchDriver::OnStopRequest(nsIRequest* aRequest,
     mObserver = nullptr;
   }
 
+  // The response is complete; the signal has no further use for us.
+  Unfollow();
+
   mChannel = nullptr;
   return NS_OK;
 }
@@ -914,6 +920,9 @@ FetchDriver::SetRequestHeaders(nsIHttpChannel* aChannel) const
 
 void FetchDriver::RunAbortAlgorithm()
 {
+  // FetchDriverAbortActions may Unfollow(), and the follower array holds the
+  // only remaining reference once the observer is released.
+  RefPtr<FetchDriver> kungFuDeathGrip(this);
   FetchDriverAbortActions(Signal());
 }
 
@@ -937,6 +946,9 @@ void FetchDriver::FetchDriverAbortActions(AbortSignalImpl* aSignalImpl)
     mChannel->Cancel(NS_BINDING_ABORTED);
     mChannel = nullptr;
   }
+  // RunAbortSteps would clear this too, but be explicit: an aborted driver is
+  // finished and must not stay reachable from a long-lived signal.
+  Unfollow();
 }
 
 } // namespace dom

@@ -296,6 +296,7 @@ public:
     }
 
     mFetchObserver = nullptr;
+    mSignal = nullptr;
 
     FlushConsoleReport();
   }

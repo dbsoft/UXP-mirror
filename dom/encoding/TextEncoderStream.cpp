@@ -96,7 +96,7 @@ TextEncoderStream::Constructor(const GlobalObject& aGlobal, ErrorResult& aRv)
     return nullptr;
   }
 
-  nsAutoPtr<TextEncoder> encoder = TextEncoder::Constructor(aGlobal, aRv);
+  nsAutoPtr<TextEncoder> encoder(TextEncoder::Constructor(aGlobal, aRv));
   if (aRv.Failed()) {
     return nullptr;
   }
@@ -255,7 +255,7 @@ TextEncoderStream::Flush(JSContext* aCx, unsigned aArgc, JS::Value* aVp)
 
   ErrorResult rv;
   JS::Rooted<JSObject*> bytesObj(aCx);
-  self->mEncoder->Encode(aCx, encObj, NS_LITERAL_STRING("\xEF\xBF\xBD"),
+  self->mEncoder->Encode(aCx, encObj, NS_LITERAL_STRING("\uFFFD"),
                          &bytesObj, rv);
   if (rv.Failed()) {
     Throw(aCx, rv.StealNSResult());

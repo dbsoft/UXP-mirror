@@ -120,8 +120,8 @@ TextDecoderStream::Constructor(const GlobalObject& aGlobal,
   }
 
   // The decoder first, so an invalid label throws from the constructor.
-  nsAutoPtr<TextDecoder> decoder =
-      TextDecoder::Constructor(aGlobal, aLabel, aOptions, aRv);
+  nsAutoPtr<TextDecoder> decoder(
+      TextDecoder::Constructor(aGlobal, aLabel, aOptions, aRv));
   if (aRv.Failed()) {
     return nullptr;
   }

@@ -28,8 +28,9 @@ struct PrivateName
     bool declared;      // False while the name is only provisionally declared.
     uint8_t kinds;      // PrivateNameKind bits, recorded by classMember.
 
-    PrivateName() : atom(nullptr), key(nullptr), pos(0), declared(false) {}
-    PrivateName(JSAtom* atom, PropertyName* key) : atom(atom), key(key), kinds(0) {}
+    PrivateName() : atom(nullptr), key(nullptr), pos(0), declared(false), kinds(0) {}
+    PrivateName(JSAtom* atom, PropertyName* key) : 
+                atom(atom), key(key), pos(0), declared(false), kinds(0) {}
 
     bool isNull() const { return key == nullptr; }
 };

@@ -8411,6 +8411,15 @@ js::UnwrapReadableStream(JSObject* obj)
     return nullptr;
 }
 
+JS_FRIEND_API(JSObject*)
+js::UnwrapWritableStream(JSObject* obj)
+{
+  obj = CheckedUnwrap(obj);
+  if (!obj)
+    return nullptr;
+  return obj->is<WritableStream>() ? obj : nullptr;
+}
+
 #define CLASS_SPEC(cls, nCtorArgs, nSlots, specFlags, classFlags, classOps) \
 const ClassSpec cls::classSpec_ = { \
     GenericCreateConstructor<cls::constructor, nCtorArgs, gc::AllocKind::FUNCTION>, \

@@ -1118,9 +1118,34 @@ class PipeToState : public NativeObject
     }
 };
 
+static void
+PipeToStateFinalize(FreeOp* fop, JSObject* obj)
+{
+    // No JSContext here, so a listener that was registered but never retracted
+    // stays on the signal and dies with it. Nulling the slots still stops a
+    // state that never reached PipeToFinalize from pinning the signal and the
+    // handler, and from pinning everything the other slots hold.
+    NativeObject* state = &obj->as<NativeObject>();
+    for (uint32_t i = 0; i < PipeToState::SlotCount; i++)
+        state->setFixedSlot(i, UndefinedValue());
+}
+
+static const ClassOps PipeToStateClassOps = {
+    nullptr, /* addProperty */
+    nullptr, /* delProperty */
+    nullptr, /* getProperty */
+    nullptr, /* setProperty */
+    nullptr, /* enumerate */
+    nullptr, /* resolve */
+    nullptr, /* mayResolve */
+    PipeToStateFinalize
+};
+
 const Class PipeToState::class_ = {
     "PipeToState",
-    JSCLASS_HAS_RESERVED_SLOTS(PipeToState::SlotCount)
+    JSCLASS_HAS_RESERVED_SLOTS(PipeToState::SlotCount) |
+    JSCLASS_FOREGROUND_FINALIZE,
+    &PipeToStateClassOps
 };
 
 #define CLASS_SPEC(cls, nCtorArgs, nSlots, specFlags, classFlags, classOps) \
@@ -3349,22 +3374,39 @@ PipeToClosedIgnoredHandler(JSContext* cx, unsigned argc, Value* vp)
     return true;
 }
 
+// Removes the abort listener and drops the state's references to the signal and
+// the handler. Idempotent, and safe to call when nothing was ever registered
+// (the already-aborted path in PipeToFollowSignal returns before adding one).
 [[nodiscard]] static bool
-PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
+PipeToUnfollowSignal(JSContext* cx, Handle<PipeToState*> state)
 {
     RootedValue signal(cx, state->signal());
     RootedValue abortAlgorithm(cx, state->abortAlgorithm());
-    if (signal.isObject() && abortAlgorithm.isObject()) {
-        RootedValue removeListener(cx);
-        if (!GetProperty(cx, signal, cx->names().removeEventListener, &removeListener))
-            return false;
-        if (!removeListener.isUndefined()) {
-            RootedValue eventType(cx, StringValue(cx->names().abort));
-            RootedValue rval(cx);
-            if (!Call(cx, removeListener, signal, eventType, abortAlgorithm, &rval))
-                return false;
-        }
-    }
+
+    // Clear first: if removal runs JS that re-enters, the slots are already
+    // empty and a second call is a no-op rather than a double remove.
+    state->setFixedSlot(PipeToState::Slot_Signal, UndefinedValue());
+    state->setFixedSlot(PipeToState::Slot_AbortAlgorithm, UndefinedValue());
+
+    if (!signal.isObject() || !abortAlgorithm.isObject())
+        return true;
+
+    RootedValue removeListener(cx);
+    if (!GetProperty(cx, signal, cx->names().removeEventListener, &removeListener))
+        return false;
+    if (removeListener.isUndefined())
+        return true;
+
+    RootedValue eventType(cx, StringValue(cx->names().abort));
+    RootedValue rval(cx);
+    return Call(cx, removeListener, signal, eventType, abortAlgorithm, &rval);
+}
+
+[[nodiscard]] static bool
+PipeToFinalize(JSContext* cx, Handle<PipeToState*> state, HandleValue error, bool hasError)
+{
+    if (!PipeToUnfollowSignal(cx, state))
+        return false;
 
     Rooted<WritableStreamDefaultWriter*> writer(cx, state->writer());
     if (!writer->getFixedSlot(WritableWriterSlot_Stream).isUndefined()) {
@@ -3924,11 +3966,15 @@ ReadableStreamPipeTo(JSContext* cx, Handle<ReadableStream*> source, Handle<Writa
     if (!JS::AddPromiseReactions(cx, writerClosed, nullptr, onWriterClosedRejected))
         return nullptr;
 
-    if (!PipeToFollowSignal(cx, state, signal))
+    if (!PipeToFollowSignal(cx, state, signal) ||
+        (!state->shuttingDown() && !PipeToStep(cx, state))) {
+        // Either step can fail after the listener is registered, and on this
+        // path the promise is dropped rather than returned, so retract it
+        // here. A second exception from the removal replaces the first; both
+        // reject the call.
+        (void)PipeToUnfollowSignal(cx, state);
         return nullptr;
-
-    if (!state->shuttingDown() && !PipeToStep(cx, state))
-        return nullptr;
+    }
 
     return state->promise();
 }

@@ -33,6 +33,7 @@
 #include "mozilla/CheckedInt.h"
 #include "mozilla/Preferences.h"
 #include "mozilla/Attributes.h"
+#include "mozilla/HoldDropJSObjects.h"
 #include "mozilla/dom/BlobBinding.h"
 #include "mozilla/dom/DOMError.h"
 #include "mozilla/dom/FetchStream.h"
@@ -47,9 +48,14 @@
 namespace mozilla {
 namespace dom {
 
-// Holds the JS stream for one Stream() call and lets FetchStream find it
-// again. Traced from Blob, so the stream -> FetchStream -> holder -> stream
-// cycle is collectable.
+// Holds the JS stream for one Stream() call and lets FetchStream find it again.
+//
+// The cycle here is stream -> FetchStream -> holder -> stream. FetchStream is
+// not cycle collected, so the ADDREF the stream object owns on it is invisible
+// to the collector; the only breakable link is Blob's mStreams entry, which is
+// why ForgetStream must run before the holder can go away. Tracing mStream from
+// Blob keeps the stream alive for as long as the Blob is reachable, and
+// NullifyStream clears both ends.
 class BlobStreamHolder final : public FetchStreamHolder
 {
 public:
@@ -206,16 +212,22 @@ NS_IMPL_CYCLE_COLLECTION_CLASS(Blob)
 
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mParent)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mStreams)
+  tmp->mReadableStreamBody = nullptr;
   NS_IMPL_CYCLE_COLLECTION_UNLINK_PRESERVED_WRAPPER
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mParent)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mStreams)
+  if (tmp->mReadableStreamBody.get()) {
+    cb.NoteJSChild(JS::GCCellPtr(tmp->mReadableStreamBody.get()));
+  }
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_TRACE_PRESERVED_WRAPPER
+  NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mReadableStreamBody)
 NS_IMPL_CYCLE_COLLECTION_TRACE_END
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(Blob)
@@ -299,6 +311,8 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 {
   MOZ_ASSERT(mImpl);
 
+  mozilla::HoldJSObjects(this);
+
 #ifdef DEBUG
   {
     nsCOMPtr<nsPIDOMWindowInner> win = do_QueryInterface(aParent);
@@ -309,7 +323,10 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 #endif
 }
 
-Blob::~Blob() {}
+Blob::~Blob()
+{
+  mozilla::DropJSObjects(this);
+}
 
 bool
 Blob::IsFile() const
@@ -435,6 +452,7 @@ Blob::CreateStream(JSContext* aCx, ErrorResult& aRv)
   JS::Rooted<JSObject*> stream(cx);
   FetchStream::Create(cx, holder, global, inputStream, &stream, aRv);
   if (NS_WARN_IF(aRv.Failed())) {
+    mStreams.RemoveElement(holder);
     return nullptr;
   }
 

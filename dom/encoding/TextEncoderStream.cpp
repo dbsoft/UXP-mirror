@@ -5,6 +5,7 @@
 #include "mozilla/dom/TextEncoderStream.h"
 
 #include "jsfriendapi.h"
+#include "mozilla/HoldDropJSObjects.h"
 #include "mozilla/dom/BindingUtils.h"
 #include "mozilla/dom/TextEncoder.h"
 #include "mozilla/dom/TextEncoderBinding.h"
@@ -50,6 +51,8 @@ NS_IMPL_CYCLE_COLLECTION_CLASS(TextEncoderStream)
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(TextEncoderStream)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mGlobal)
   tmp->mTransformStream = nullptr;
+  tmp->mReadable.Reset();
+  tmp->mWritable.Reset();
   NS_IMPL_CYCLE_COLLECTION_UNLINK_PRESERVED_WRAPPER
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(TextEncoderStream)
@@ -57,6 +60,8 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(TextEncoderStream)
   if (tmp->mTransformStream.get()) {
     cb.NoteJSChild(JS::GCCellPtr(tmp->mTransformStream.get()));
   }
+  tmp->mReadable.NoteChildren(cb);
+  tmp->mWritable.NoteChildren(cb);
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(TextEncoderStream)
@@ -77,6 +82,17 @@ TextEncoderStream::TextEncoderStream(nsIGlobalObject* aGlobal,
   , mEncoder(aEncoder)
   , mTransformStream(nullptr)
 {
+}
+
+void
+TextEncoderStream::Init()
+{
+  mozilla::HoldJSObjects(this);
+}
+
+TextEncoderStream::~TextEncoderStream()
+{
+  mozilla::DropJSObjects(this);
 }
 
 JSObject*
@@ -103,6 +119,7 @@ TextEncoderStream::Constructor(const GlobalObject& aGlobal, ErrorResult& aRv)
 
   RefPtr<TextEncoderStream> self =
       new TextEncoderStream(global, encoder.forget());
+  self->Init();
 
   JS::Rooted<JSObject*> selfObj(cx, self->WrapObject(cx, nullptr));
   if (!selfObj) {

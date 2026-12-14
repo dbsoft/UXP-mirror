@@ -30,6 +30,8 @@ public:
 
   TextEncoderStream(nsIGlobalObject* aGlobal, TextEncoder* aEncoder);
 
+  void Init();
+
   nsIGlobalObject* GetParentObject() const { return mGlobal; }
 
   virtual JSObject* WrapObject(JSContext* aCx,
@@ -64,7 +66,7 @@ public:
   static bool Cancel(JSContext* aCx, unsigned aArgc, JS::Value* aVp);
 
 private:
-  ~TextEncoderStream() = default;
+  ~TextEncoderStream();
 
   nsCOMPtr<nsIGlobalObject> mGlobal;
   nsAutoPtr<TextEncoder> mEncoder;

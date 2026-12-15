@@ -505,9 +505,9 @@ ShiftFromList(JSContext* cx, HandleNativeObject list)
 
     Rooted<T*> entry(cx, &list->getDenseElement(0).toObject().as<T>());
     list->moveDenseElements(0, 1, length - 1);
-    list->shrinkElements(cx, length - 1);
 
     list->setDenseInitializedLength(length - 1);
+    list->shrinkElements(cx, length - 1);
 
     return entry;
 }

@@ -44,7 +44,7 @@ public:
 
   void GetReadable(JSContext* aCx, JS::MutableHandle<JSObject*> aRetVal)
   {
-    if (!mReadable.WrapIntoNewCompartment(aCx)) {
+    if (!mReadable.inited() || !mReadable.WrapIntoNewCompartment(aCx)) {
       aRetVal.set(nullptr);
       return;
     }

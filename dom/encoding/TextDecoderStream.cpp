@@ -71,6 +71,8 @@ NS_IMPL_CYCLE_COLLECTION_CLASS(TextDecoderStream)
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(TextDecoderStream)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mGlobal)
   tmp->mTransformStream = nullptr;
+  tmp->mReadableObj = nullptr;
+  tmp->mWritableObj = nullptr;
   tmp->mReadable.Reset();
   tmp->mWritable.Reset();
   NS_IMPL_CYCLE_COLLECTION_UNLINK_PRESERVED_WRAPPER
@@ -80,12 +82,12 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(TextDecoderStream)
   if (tmp->mTransformStream.get()) {
     cb.NoteJSChild(JS::GCCellPtr(tmp->mTransformStream.get()));
   }
-  tmp->mReadable.NoteChildren(cb);
-  tmp->mWritable.NoteChildren(cb);
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(TextDecoderStream)
   NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mTransformStream)
+  NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mReadableObj)
+  NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mWritableObj)
 NS_IMPL_CYCLE_COLLECTION_TRACE_END
 
 NS_IMPL_CYCLE_COLLECTING_ADDREF(TextDecoderStream)
@@ -101,6 +103,8 @@ TextDecoderStream::TextDecoderStream(nsIGlobalObject* aGlobal,
   : mGlobal(aGlobal)
   , mDecoder(aDecoder)
   , mTransformStream(nullptr)
+  , mReadableObj(nullptr)
+  , mWritableObj(nullptr)
 {
 }
 
@@ -202,6 +206,8 @@ TextDecoderStream::Constructor(const GlobalObject& aGlobal,
   }
   self->mReadable.Init(&readableVal.toObject());
   self->mWritable.Init(&writableVal.toObject());
+  self->mReadableObj = self->mReadable.Obj();
+  self->mWritableObj = self->mWritable.Obj();
 
   return self.forget();
 }

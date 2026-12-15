@@ -621,7 +621,8 @@ nsCSSRuleUtils::CanMatchFeaturelessElement(nsCSSSelector* aSelector)
        pseudoClass;
        pseudoClass = pseudoClass->mNext) {
     if (pseudoClass->mType == CSSPseudoClassType::host ||
-        pseudoClass->mType == CSSPseudoClassType::hostContext) {
+        pseudoClass->mType == CSSPseudoClassType::hostContext ||
+        pseudoClass->mType == CSSPseudoClassType::defined) {
       return true;
     }
   }
@@ -1790,7 +1791,6 @@ nsCSSHasSelectorData::Branch::AddSelector(nsCSSSelector* aSelector)
         case CSSPseudoClassType::empty:
         case CSSPseudoClassType::mozOnlyWhitespace:
         case CSSPseudoClassType::mozEmptyExceptChildrenWithLocalname:
-        case CSSPseudoClassType::defined:
         case CSSPseudoClassType::root:
         case CSSPseudoClassType::scope:
         case CSSPseudoClassType::firstChild:

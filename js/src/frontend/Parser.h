@@ -1632,6 +1632,7 @@ FOR_EACH_PARSENODE_SUBCLASS(DECLARE_TYPE)
 
     bool matchOrInsertSemicolonHelper(TokenStream::Modifier modifier);
     bool matchOrInsertSemicolonAfterExpression();
+    bool matchOrInsertSemicolonAfterClassField();
     bool matchOrInsertSemicolonAfterNonExpression();
 
   public:

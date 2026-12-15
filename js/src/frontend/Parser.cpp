@@ -68,6 +68,7 @@ using BindingIter = ParseContext::Scope::BindingIter;
 using UsedNamePtr = UsedNameTracker::UsedNameMap::Ptr;
 
 static JSAtom* PrivateNameDisplayAtom(ExclusiveContext* cx, JSAtom* key);
+static bool TokenKindCanStartPropertyName(TokenKind tt);
 
 template <class T, class U>
 static inline void
@@ -2936,6 +2937,42 @@ bool
 Parser<ParseHandler>::matchOrInsertSemicolonAfterNonExpression()
 {
     return matchOrInsertSemicolonHelper(TokenStream::Operand);
+}
+
+/*
+ * Like matchOrInsertSemicolonAfterExpression, but for the end of a class field.
+ * In a class body a field may also be terminated by the first token of the next
+ * member on the same line, which the statement rules do not cover:
+ *
+ *     class A { #x f(){} }
+ *                  ^
+ *                  |
+ *                  not a statement terminator, still a valid field end
+ */
+template <typename ParseHandler>
+bool
+Parser<ParseHandler>::matchOrInsertSemicolonAfterClassField()
+{
+    TokenKind tt = TOK_EOF;
+    if (!tokenStream.peekTokenSameLine(&tt, TokenStream::None))
+        return false;
+    if (tt != TOK_EOF && tt != TOK_EOL && tt != TOK_SEMI && tt != TOK_RC) {
+        if (TokenKindCanStartPropertyName(tt)) {
+            tokenStream.addModifierException(TokenStream::OperandIsNone);
+            return true;
+        }
+
+        /* Advance the scanner for proper error location reporting. */
+        tokenStream.consumeKnownToken(tt, TokenStream::None);
+        error(JSMSG_SEMI_BEFORE_STMNT);
+        return false;
+    }
+    bool matched;
+    if (!tokenStream.matchToken(&matched, TOK_SEMI, TokenStream::None))
+        return false;
+    if (!matched)
+        tokenStream.addModifierException(TokenStream::OperandIsNone);
+    return true;
 }
 
 template <typename ParseHandler>
@@ -7568,7 +7605,7 @@ Parser<ParseHandler>::classMember(YieldHandling yieldHandling,
         if (!initializer)
             return false;
 
-        if (!matchOrInsertSemicolonAfterExpression()) {
+        if (!matchOrInsertSemicolonAfterClassField()) {
             return false;
         }
 
@@ -7763,6 +7800,9 @@ Parser<ParseHandler>::classDefinition(YieldHandling yieldHandling,
                                       DefaultHandling defaultHandling)
 {
     MOZ_ASSERT(tokenStream.isCurrentTokenType(TOK_CLASS));
+
+    if (!abortIfSyntaxParser())
+        return null();
 
     uint32_t classStartOffset = pos().begin;
     bool savedStrictness = setLocalStrictMode(true);
@@ -10304,9 +10344,16 @@ Parser<ParseHandler>::memberPropertyAccess(
     if (tokenStream.currentToken().type == TOK_PRIVATE_NAME) {
         PrivateName pn = lookupPrivateName(field);
         if (pn.isNull()) {
-            JSAutoByteString bytes;
-            const char* written = AtomToPrintableString(context, field, &bytes);
-            error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+            // A syntax parse cannot reach the class body from a method body's
+            // pc chain and lookupPrivateName() has already aborted. Reporting
+            // here sets hadError() on the syntax parser's token stream, which
+            // makes the caller treat the abort as a hard failure instead of
+            // re-parsing the body eagerly, where the class is reachable.
+            if (!abortedSyntaxParse) {
+                JSAutoByteString bytes;
+                const char* written = AtomToPrintableString(context, field, &bytes);
+                error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+            }
             return null();
         }
         field = pn.key;
@@ -11107,6 +11154,13 @@ Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
     // Resolve outward through every enclosing class body before giving up: a
     // class that does not declare the name may still legally use one from an
     // enclosing class.
+    //
+    // The innermost body wins even when the name is only provisionally declared
+    // there and the declaration comes later: a declaration in this class body
+    // shadows one from an enclosing class. Returning an outer match would bind
+    // the reference to the wrong property key. The first class reached by this
+    // walk is the innermost one, so searching as we go gets the order right in
+    // a single pass.
     ParseContext::ClassStatement* innermost = nullptr;
     for (ParseContext* c = pc; c; c = c->privateNameOuter()) {
         for (ParseContext::Statement* stmt = c->innermostStatement();
@@ -11123,6 +11177,7 @@ Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
             }
         }
     }
+
     if (!innermost) {
         // Lazily parsed bodies have no ParseContext chain. Abort so the
         // enclosing unit is parsed in full rather than leaving behind a
@@ -11131,17 +11186,18 @@ Parser<ParseHandler>::lookupPrivateName(JSAtom* atom)
         return PrivateName();
     }
 
-    // Forward reference: the declaration comes later in this class body.
-    // Record it now and verify it at the end of the class.
+    // Forward reference within this class body. Record it provisionally;
+    // classDefinition() verifies every still-undeclared entry once the body
+    // is complete.
     PrivateName pn;
     pn.atom = atom;
-    if (!newPrivateNameKey(atom, pos().begin, &pn.key))
-        return PrivateName();
     pn.pos = pos().begin;
     pn.declared = false;
-    if (!innermost->privateNames.append(pn)) {
+    pn.kinds = 0;
+    if (!newPrivateNameKey(atom, pn.pos, &pn.key))
         return PrivateName();
-    }
+    if (!innermost->privateNames.append(pn))
+        return PrivateName();
     return pn;
 }
 
@@ -11805,9 +11861,13 @@ Parser<ParseHandler>::primaryExpr(YieldHandling yieldHandling, TripledotHandling
         if (tt == TOK_PRIVATE_NAME) {
             PrivateName pn = lookupPrivateName(name);
             if (pn.isNull()) {
-                JSAutoByteString bytes;
-                const char* written = AtomToPrintableString(context, name, &bytes);
-                error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+                // See memberPropertyAccess(): stay silent while aborting so
+                // the enclosing unit re-parses this body in full.
+                if (!abortedSyntaxParse) {
+                    JSAutoByteString bytes;
+                    const char* written = AtomToPrintableString(context, name, &bytes);
+                    error(JSMSG_UNDECLARED_PRIVATE_NAME, written ? written : "#?");
+                }
                 return null();
             }
             return newName(pn.key, pos());

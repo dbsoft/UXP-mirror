@@ -213,7 +213,6 @@ NS_IMPL_CYCLE_COLLECTION_CLASS(Blob)
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mParent)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mStreams)
-  tmp->mReadableStreamBody = nullptr;
   NS_IMPL_CYCLE_COLLECTION_UNLINK_PRESERVED_WRAPPER
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
@@ -224,7 +223,6 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN(Blob)
   NS_IMPL_CYCLE_COLLECTION_TRACE_PRESERVED_WRAPPER
-  NS_IMPL_CYCLE_COLLECTION_TRACE_JS_MEMBER_CALLBACK(mReadableStreamBody)
 NS_IMPL_CYCLE_COLLECTION_TRACE_END
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(Blob)
@@ -308,8 +306,6 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 {
   MOZ_ASSERT(mImpl);
 
-  mozilla::HoldJSObjects(this);
-
 #ifdef DEBUG
   {
     nsCOMPtr<nsPIDOMWindowInner> win = do_QueryInterface(aParent);
@@ -320,10 +316,7 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 #endif
 }
 
-Blob::~Blob()
-{
-  mozilla::DropJSObjects(this);
-}
+Blob::~Blob() {}
 
 bool
 Blob::IsFile() const

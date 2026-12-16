@@ -178,9 +178,6 @@ private:
   nsTArray<RefPtr<BlobStreamHolder>> mStreams;
 
   nsCOMPtr<nsISupports> mParent;
-
-  // Set once WrapObject has registered us with the JS holder.
-  bool mHoldsJSObjects = false;
 };
 
 class File final : public Blob

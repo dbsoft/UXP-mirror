@@ -306,6 +306,8 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 {
   MOZ_ASSERT(mImpl);
 
+  mozilla::HoldJSObjects(this);
+
 #ifdef DEBUG
   {
     nsCOMPtr<nsPIDOMWindowInner> win = do_QueryInterface(aParent);
@@ -318,9 +320,7 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 
 Blob::~Blob()
 {
-  if (mHoldsJSObjects) {
-    mozilla::DropJSObjects(this);
-  }
+  mozilla::DropJSObjects(this);
 }
 
 bool
@@ -479,10 +479,6 @@ Blob::SetMutable(bool aMutable)
 JSObject*
 Blob::WrapObject(JSContext* aCx, JS::Handle<JSObject*> aGivenProto)
 {
-  if (!mHoldsJSObjects) {
-    mHoldsJSObjects = true;
-    mozilla::HoldJSObjects(this);
-  }
   return BlobBinding::Wrap(aCx, this, aGivenProto);
 }
 

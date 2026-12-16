@@ -116,9 +116,13 @@ public:
   NS_IMETHOD
   QueryInterface(const nsIID& aIID, void** aResult) override
   {
-    *aResult = static_cast<AbortFollower*>(this);
-    NS_ADDREF_THIS();
-    return NS_OK;
+    if (aIID.Equals(NS_GET_IID(nsISupports))) {
+      *aResult = static_cast<AbortFollower*>(this);
+      NS_ADDREF_THIS();
+      return NS_OK;
+    }
+    *aResult = nullptr;
+    return NS_NOINTERFACE;
   }
 
   explicit AbortSignalProxy(AbortSignal* aSignal)

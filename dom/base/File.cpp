@@ -316,7 +316,12 @@ Blob::Blob(nsISupports* aParent, BlobImpl* aImpl)
 #endif
 }
 
-Blob::~Blob() {}
+Blob::~Blob()
+{
+  if (mHoldsJSObjects) {
+    mozilla::DropJSObjects(this);
+  }
+}
 
 bool
 Blob::IsFile() const
@@ -474,6 +479,10 @@ Blob::SetMutable(bool aMutable)
 JSObject*
 Blob::WrapObject(JSContext* aCx, JS::Handle<JSObject*> aGivenProto)
 {
+  if (!mHoldsJSObjects) {
+    mHoldsJSObjects = true;
+    mozilla::HoldJSObjects(this);
+  }
   return BlobBinding::Wrap(aCx, this, aGivenProto);
 }
 

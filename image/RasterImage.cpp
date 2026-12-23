@@ -353,6 +353,13 @@ RasterImage::LookupFrame(const IntSize& aSize,
     return DrawableSurface();
   }
 
+  // SurfaceCache only evicts on a missing frame, and it drops its lock before
+  // returning, so the frame can still be gone by now. Resolve once and bail
+  // out rather than dereferencing.
+  if (!result.Surface().HasFrame()) {
+    return DrawableSurface();
+  }
+
   if (result.Surface()->GetCompositingFailed()) {
     return DrawableSurface();
   }
@@ -423,7 +430,7 @@ RasterImage::WillDrawOpaqueNow()
                                                    PlaybackType::eStatic));
   MatchType matchType = result.Type();
   if (matchType == MatchType::NOT_FOUND || matchType == MatchType::PENDING ||
-      !result.Surface()->IsFinished()) {
+      !result.Surface().HasFrame() || !result.Surface()->IsFinished()) {
     return false;
   }
 

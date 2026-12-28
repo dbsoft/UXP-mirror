@@ -123,8 +123,13 @@ StickyScrollContainer::ComputeStickyOffsets(nsIFrame* aFrame)
     return;
   }
 
-  nsSize scrollContainerSize = scrollableFrame->GetScrolledFrame()->
-    GetContentRectRelativeToSelf().Size();
+  nsIFrame* scrolledFrame = scrollableFrame->GetScrolledFrame();
+  if (!scrolledFrame) {
+    // The scroll frame hasn't been given its scrolled frame yet.
+    return;
+  }
+
+  nsSize scrollContainerSize = scrolledFrame->GetContentRectRelativeToSelf().Size();
 
   nsMargin computedOffsets;
   const nsStylePosition* position = aFrame->StylePosition();
@@ -161,8 +166,13 @@ StickyScrollContainer::ComputeStickyLimits(nsIFrame* aFrame, nsRect* aStick,
   const nsMargin* computedOffsets = 
     aFrame->GetProperty(nsIFrame::ComputedOffsetProperty());
   if (!computedOffsets) {
-    // We haven't reflowed the scroll frame yet, so offsets haven't been
-    // computed. Bail.
+    // Nothing has reflowed the scroll frame since this frame was inserted, so
+    // the offsets were never computed. Compute them now; waiting for a reflow
+    // never happens for script-inserted content.
+    ComputeStickyOffsets(aFrame);
+    computedOffsets = aFrame->GetProperty(nsIFrame::ComputedOffsetProperty());
+  }
+  if (!computedOffsets) {
     return;
   }
 
@@ -269,6 +279,18 @@ StickyScrollContainer::ComputePosition(nsIFrame* aFrame) const
   position.x = std::min(position.x, std::max(stick.XMost(), contain.x));
 
   return position;
+}
+
+nsPoint
+StickyScrollContainer::ComputeStickyOffset(nsIFrame* aFrame,
+                                           const nsPoint& aScrollPosition) const
+{
+  StickyScrollContainer* self = const_cast<StickyScrollContainer*>(this);
+  nsPoint saved = mScrollPosition;
+  self->mScrollPosition = aScrollPosition;
+  nsPoint position = ComputePosition(aFrame);
+  self->mScrollPosition = saved;
+  return position - aFrame->GetPosition();
 }
 
 void

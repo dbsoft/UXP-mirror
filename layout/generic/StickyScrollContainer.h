@@ -53,6 +53,18 @@ public:
     return mScrollFrame;
   }
 
+  void SetScrollPosition(const nsPoint& aScrollPosition) {
+    mScrollPosition = aScrollPosition;
+  }
+
+  /**
+   * Offset needed to place aFrame at its sticky position for the given scroll
+   * position, relative to where it is now. Returns (0,0) when the frame is not
+   * stuck, or when no reflow has computed its offsets yet.
+   */
+  nsPoint ComputeStickyOffset(nsIFrame* aFrame,
+                              const nsPoint& aScrollPosition) const;
+
   // Compute the offsets for a sticky position element
   static void ComputeStickyOffsets(nsIFrame* aFrame);
 

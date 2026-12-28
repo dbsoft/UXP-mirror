@@ -5568,6 +5568,30 @@ nsDisplayStickyPosition::nsDisplayStickyPosition(nsDisplayListBuilder* aBuilder,
   : nsDisplayOwnLayer(aBuilder, aFrame, aList)
 {
   MOZ_COUNT_CTOR(nsDisplayStickyPosition);
+
+  if (!nsLayoutUtils::IsFirstContinuationOrIBSplitSibling(aFrame)) {
+    return;
+  }
+  StickyScrollContainer* stickyScrollContainer =
+    StickyScrollContainer::GetStickyScrollContainerForFrame(aFrame);
+  if (!stickyScrollContainer || !stickyScrollContainer->ScrollFrame()) {
+    return;
+  }
+
+  // Bake the sticky offset into the paint position. Layout applies it through
+  // PositionContinuations() when the scroll frame reports a scroll position
+  // change, but the compositor can defer that notification; a repaint that
+  // lands first would otherwise place the layer at the unstuck position and
+  // zero out ComputeTranslation(). ComputePosition() derives from the normal
+  // position, so subtracting GetPosition() keeps this a no-op when layout has
+  // already moved the frame.
+  nsPoint stickyOffset = stickyScrollContainer->ComputeStickyOffset(
+    aFrame, stickyScrollContainer->ScrollFrame()->GetScrollPosition());
+  if (!stickyOffset.x && !stickyOffset.y) {
+    return;
+  }
+  mToReferenceFrame += stickyOffset;
+  mBounds.MoveBy(stickyOffset);
 }
 
 #ifdef NS_BUILD_REFCNT_LOGGING
@@ -5587,6 +5611,13 @@ nsDisplayStickyPosition::BuildLayer(nsDisplayListBuilder* aBuilder,
     GetStickyScrollContainerForFrame(mFrame);
   if (!stickyScrollContainer) {
     return layer.forget();
+  }
+
+  // Keep the ranges below in step with the real scroll position; the scroll
+  // listener that normally updates it can be deferred by the compositor.
+  if (stickyScrollContainer->ScrollFrame()) {
+    stickyScrollContainer->SetScrollPosition(
+      stickyScrollContainer->ScrollFrame()->GetScrollPosition());
   }
 
   nsIFrame* scrollFrame = do_QueryFrame(stickyScrollContainer->ScrollFrame());

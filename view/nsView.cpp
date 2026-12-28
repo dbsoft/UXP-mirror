@@ -993,7 +993,12 @@ nsView::WindowResized(nsIWidget* aWidget, int32_t aWidth, int32_t aHeight)
     // ensure DPI is up-to-date, in case of window being opened and sized
     // on a non-default-dpi display (bug 829963)
     devContext->CheckDPIChange();
-    int32_t p2a = devContext->AppUnitsPerDevPixel();
+    // aWidth/aHeight are device pixels. Device pixels do not change with page
+    // zoom, so they have to be converted with the app units per dev pixel at
+    // unit full zoom. AppUnitsPerDevPixel() already divides by the page zoom,
+    // which makes the viewport - and therefore the initial containing block,
+    // viewport units and the root frame - too large by the zoom factor.
+    int32_t p2a = devContext->AppUnitsPerDevPixelAtUnitFullZoom();
     mViewManager->SetWindowDimensions(NSIntPixelsToAppUnits(aWidth, p2a),
                                       NSIntPixelsToAppUnits(aHeight, p2a));
 

@@ -407,6 +407,19 @@ nsHTMLScrollFrame::TryLayout(ScrollReflowInput* aState,
   nsSize scrollPortSize = nsSize(std::max(0, aState->mInsideBorderSize.width - vScrollbarDesiredWidth),
                                  std::max(0, aState->mInsideBorderSize.height - hScrollbarDesiredHeight));
 
+  // When the height comes in unconstrained (a percentage that resolved against
+  // an indefinite containing block), mInsideBorderSize falls back to the
+  // content height and the port ends up taller than the frame the parent will
+  // actually give us. Keep the port within the height we had last time.
+  if (aState->mReflowInput.ComputedHeight() == NS_UNCONSTRAINEDSIZE) {
+    nscoord prevInside =
+      aState->mReflowInput.mFrame->GetSize().height -
+      aState->mReflowInput.ComputedPhysicalBorderPadding().TopBottom();
+    if (prevInside > 0) {
+      scrollPortSize.height = std::min(scrollPortSize.height, prevInside);
+    }
+  }
+
   nsSize visualScrollPortSize = scrollPortSize;
   nsIPresShell* presShell = PresContext()->PresShell();
   if (mHelper.mIsRoot && presShell->IsScrollPositionClampingScrollPortSizeSet()) {
@@ -495,7 +508,16 @@ nsHTMLScrollFrame::ReflowScrolledFrame(ScrollReflowInput* aState,
   nscoord computedBSize = aState->mReflowInput.ComputedBSize();
   nscoord computedMinBSize = aState->mReflowInput.ComputedMinBSize();
   nscoord computedMaxBSize = aState->mReflowInput.ComputedMaxBSize();
-  if (!ShouldPropagateComputedBSizeToScrolledContent()) {
+  bool propagateBSize = ShouldPropagateComputedBSizeToScrolledContent();
+  // A definite computed bsize is a real constraint, not a preference. Dropping
+  // it makes the scrolled frame content-sized while percentage descendants in
+  // that same subtree resolve against the content-sized block, so any element
+  // that feeds its own height back into the content can never reach a fixed
+  // point and the scroller diverges on every reflow.
+  if (!propagateBSize && computedBSize != NS_UNCONSTRAINEDSIZE) {
+    propagateBSize = true;
+  }
+  if (!propagateBSize) {
     computedBSize = NS_UNCONSTRAINEDSIZE;
     computedMinBSize = 0;
     computedMaxBSize = NS_UNCONSTRAINEDSIZE;
@@ -556,9 +578,19 @@ nsHTMLScrollFrame::ReflowScrolledFrame(ScrollReflowInput* aState,
                       &physicalPadding);
   kidReflowInput.mFlags.mAssumingHScrollbar = aAssumeHScroll;
   kidReflowInput.mFlags.mAssumingVScrollbar = aAssumeVScroll;
-  kidReflowInput.SetComputedBSize(computedBSize);
+  if (aState->mReflowInput.ComputedBSize() != NS_UNCONSTRAINEDSIZE) {
+      kidReflowInput.SetComputedBSize(computedBSize);
+  }
   kidReflowInput.ComputedMinBSize() = computedMinBSize;
   kidReflowInput.ComputedMaxBSize() = computedMaxBSize;
+  if (computedBSize != NS_UNCONSTRAINEDSIZE) {
+    // We just gave the scrolled content a definite BSize, so percentages
+    // inside it must resolve against that.  The flag was set during Init()
+    // from the unconstrained available BSize we pass in, and SetComputedBSize
+    // runs afterwards, so it would otherwise still say the BSize is
+    // indefinite and turn every percentage child into auto.
+    kidReflowInput.mFlags.mTreatBSizeAsIndefinite = false;
+  }
   if (aState->mReflowInput.IsBResizeForWM(kidReflowInput.GetWritingMode())) {
     kidReflowInput.SetBResize(true);
   }
@@ -591,6 +623,12 @@ nsHTMLScrollFrame::ReflowScrolledFrame(ScrollReflowInput* aState,
                     *aMetrics, &kidReflowInput, wm, LogicalPoint(wm),
                     dummyContainerSize,
                     ReflowChildFlags::NoMoveFrame | ReflowChildFlags::NoSizeView);
+
+  // NoMoveFrame leaves the scrolled frame wherever it already was. If a prior
+  // reflow left it below the port, or mScrollPort is stale because TryLayout
+  // did not run, nothing else ever corrects its origin.
+  mHelper.mScrolledFrame->SetPosition(
+      mHelper.mScrollPort.TopLeft() - mHelper.GetScrollPosition());
 
   // XXX Some frames (e.g., nsPluginFrame, nsFrameFrame, nsTextFrame) don't bother
   // setting their mOverflowArea. This is wrong because every frame should
@@ -687,6 +725,19 @@ void
 nsHTMLScrollFrame::ReflowContents(ScrollReflowInput* aState,
                                   const ReflowOutput& aDesiredSize)
 {
+  // The root scroll frame's box is the visible area. The block reflow path can
+  // hand us an unconstrained or content-sized inside-border size, which lets
+  // the viewport-sized scroller outgrow the viewport it is supposed to fill.
+  // Only ever shrinks, so the SizeToContent path is unaffected in the other
+  // direction.
+  if (mHelper.mIsRoot) {
+    nscoord visibleBSize = PresContext()->GetVisibleArea().height;
+    if (aState->mInsideBorderSize.height == NS_UNCONSTRAINEDSIZE ||
+        aState->mInsideBorderSize.height > visibleBSize) {
+      aState->mInsideBorderSize.height = visibleBSize;
+    }
+  }
+
   ReflowOutput kidDesiredSize(aDesiredSize.GetWritingMode(), aDesiredSize.mFlags);
   ReflowScrolledFrame(aState, GuessHScrollbarNeeded(*aState),
                       GuessVScrollbarNeeded(*aState), &kidDesiredSize, true);

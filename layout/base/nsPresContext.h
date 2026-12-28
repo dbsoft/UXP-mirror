@@ -483,7 +483,14 @@ public:
       // Visible area does not affect media queries when paginated.
       if (!IsPaginated() && HasCachedStyleData()) {
         mPendingViewportChange = true;
-        PostMediaFeatureValuesChangedEvent();
+        // Handle this synchronously instead of via the posted event.  Any other
+        // MediaFeatureValuesChanged call can run first and clears both
+        // mPendingViewportChange and mPendingMediaFeatureValuesChanged without
+        // knowing anything about viewport units, so the update is dropped and
+        // the event then arrives with nothing left to do.  Passing the hints
+        // explicitly also bypasses the mUsesViewportUnits gate.
+        MediaFeatureValuesChanged(eRestyle_ForceDescendants,
+                                  NS_STYLE_HINT_REFLOW);
       }
     }
   }

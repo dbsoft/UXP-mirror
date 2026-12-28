@@ -1860,7 +1860,11 @@ nsPresContext::RebuildAllStyleData(nsChangeHint aExtraHint,
 
   mUsesRootEMUnits = false;
   mUsesExChUnits = false;
-  mUsesViewportUnits = false;
+  // Leave mUsesViewportUnits alone.  It is only set when a viewport unit is
+  // actually recomputed, so clearing it here guarantees it is false whenever a
+  // cached resolution is reused, which turns every later viewport change into
+  // a no-op.  Keeping it set only costs a rebuild on resize for documents that
+  // used viewport units at some point.
   mDocument->RebuildUserFontSet();
   RebuildCounterStyles();
 
@@ -1925,8 +1929,12 @@ nsPresContext::MediaFeatureValuesChanged(nsRestyleHint aRestyleHint,
   }
 
   if (mUsesViewportUnits && mPendingViewportChange) {
-    // Rebuild all style data without rerunning selector matching.
+    // Rebuild all style data without rerunning selector matching.  Viewport
+    // units are resolved to lengths at computed-value time, so the rebuilt
+    // style data only reaches layout if the frames are laid out again.
+    // Without the reflow hint they keep the lengths from the old viewport.
     aRestyleHint |= eRestyle_ForceDescendants;
+    aChangeHint |= NS_STYLE_HINT_REFLOW;
   }
 
   if (aRestyleHint || aChangeHint) {

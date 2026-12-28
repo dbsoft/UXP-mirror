@@ -5428,24 +5428,19 @@ nsGlobalWindow::GetInnerSize(CSSIntSize& aSize)
     return NS_OK;
   }
 
-  /*
-   * On platforms with resolution-based zooming, the CSS viewport
-   * and visual viewport may not be the same. The inner size should
-   * be the visual viewport, but we fall back to the CSS viewport
-   * if it is not set.
-   */
-  if (presShell->IsScrollPositionClampingScrollPortSizeSet()) {
-    aSize = CSSIntRect::FromAppUnitsRounded(
-      presShell->GetScrollPositionClampingScrollPortSize());
-  } else {
-    RefPtr<nsViewManager> viewManager = presShell->GetViewManager();
-    if (viewManager) {
-      viewManager->FlushDelayedResize(false);
-    }
-
-    aSize = CSSIntRect::FromAppUnitsRounded(
-      presContext->GetVisibleArea().Size());
+  // innerWidth/innerHeight are the layout viewport. The clamping scroll port
+  // tracks the visual viewport, which is a different size as soon as anything
+  // inflates or pinches; reporting it here makes innerHeight disagree with
+  // every layout computation made against the same viewport, so a page that
+  // sizes a box from innerHeight sizes it wrong against its own layout.
+  RefPtr<nsViewManager> viewManager = presShell->GetViewManager();
+  if (viewManager) {
+    viewManager->FlushDelayedResize(false);
   }
+
+  aSize = CSSIntRect::FromAppUnitsRounded(
+    presContext->GetVisibleArea().Size());
+
   return NS_OK;
 }
 

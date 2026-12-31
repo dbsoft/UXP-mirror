@@ -408,9 +408,6 @@ struct MOZ_STACK_CLASS TreeMatchContext {
   // for an HTML5 scoped style sheet.
   bool mForScopedStyle;
 
-  // Whether we're currently in the topmost scope for shadow DOM.
-  bool mIsTopmostScope;
-
   // Whether we're testing for the assigned slot instead of the slottable
   // when matching type/class/ID/attribute.
   bool mForAssignedSlot;
@@ -449,7 +446,6 @@ struct MOZ_STACK_CLASS TreeMatchContext {
     , mSkippingParentDisplayBasedStyleFixup(false)
     , mForScopedStyle(false)
     , mCurrentStyleScope(nullptr)
-    , mIsTopmostScope(false)
     , mForAssignedSlot(false)
     , mRelativeSelectorAnchor(nullptr)
   {

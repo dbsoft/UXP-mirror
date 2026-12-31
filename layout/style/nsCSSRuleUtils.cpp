@@ -703,7 +703,12 @@ nsCSSRuleUtils::SelectorMatches(Element* aElement,
     Element* partHost = partHostContent->AsElement();
     if (aTreeMatchContext.mScopedRoot) {
       ShadowRoot* scopedShadow = aTreeMatchContext.mScopedRoot->GetShadowRoot();
-      if (!scopedShadow || partHost->GetContainingShadow() != scopedShadow) {
+      // Either the part is directly in the scoped shadow, or its host is.
+      // The first case is a shadow styling its own part, the second is a rule
+      // from the tree the host sits in; anything deeper is out of reach.
+      if (!scopedShadow ||
+          (aElement->GetContainingShadow() != scopedShadow &&
+           partHost->GetContainingShadow() != scopedShadow)) {
         return false;
       }
     }
@@ -1630,9 +1635,15 @@ nsCSSRuleUtils::SelectorMatchesTree(Element* aPrevElement,
         aTreeMatchContext.mCurrentStyleScope = styleScope;
       }
       selector = selector->mNext;
-      if (!selector && !aTreeMatchContext.mIsTopmostScope &&
-          aTreeMatchContext.mRestrictToSlottedPseudo &&
-          aTreeMatchContext.mScopedRoot != element) {
+      // A ::slotted() rule's ancestor part must stay inside the shadow
+      // tree that owns the rule.  Testing the matched ancestor for
+      // containment in the scope root is correct for every arrangement;
+      // testing it for equality with the scope root never holds, because
+      // the scope root is a host and the matched ancestor is its slot.
+      if (!selector && aTreeMatchContext.mRestrictToSlottedPseudo &&
+          aTreeMatchContext.mScopedRoot &&
+          !nsContentUtils::ContentIsShadowIncludingDescendantOf(
+            element, aTreeMatchContext.mScopedRoot)) {
         return false;
       }
     } else {

@@ -193,6 +193,7 @@ static const SheetType gCSSSheetTypes[] = {
   SheetType::Agent,
   SheetType::User,
   SheetType::Doc,
+  SheetType::Shadow,
   SheetType::ScopedDoc,
   SheetType::Override
 };
@@ -447,6 +448,7 @@ nsStyleSet::GatherRuleProcessors(SheetType aType)
     oldScopedDocRuleProcessors.SwapElements(mScopedDocSheetRuleProcessors);
   }
   if (mAuthorStyleDisabled && (aType == SheetType::Doc ||
+                               aType == SheetType::Shadow ||
                                aType == SheetType::ScopedDoc ||
                                aType == SheetType::StyleAttr)) {
     // Don't regather if this level is disabled.  Note that we gather
@@ -479,6 +481,14 @@ nsStyleSet::GatherRuleProcessors(SheetType aType)
       MOZ_ASSERT(mSheets[aType].IsEmpty());
       mRuleProcessors[aType] =
         PresContext()->Document()->GetSVGAttrAnimationRuleProcessor();
+      return NS_OK;
+    case SheetType::Shadow:
+      // Shadow style sheets are held by their ShadowRoot and reached through
+      // ShadowStyleManager, so there is no sheet list to gather here.  The
+      // level exists so shadow rules can be filed above the document's normal
+      // rules and below its !important ones, per tree-of-trees ordering.
+      MOZ_ASSERT(mSheets[aType].IsEmpty());
+      mRuleProcessors[aType] = nullptr;
       return NS_OK;
     default:
       // keep going
@@ -711,6 +721,7 @@ nsStyleSet::SetAuthorStyleDisabled(bool aStyleDisabled)
     mAuthorStyleDisabled = aStyleDisabled;
     BeginUpdate();
     mDirty |= DirtyBit(SheetType::Doc) |
+              DirtyBit(SheetType::Shadow) |
               DirtyBit(SheetType::ScopedDoc) |
               DirtyBit(SheetType::StyleAttr);
     return EndUpdate();
@@ -1234,9 +1245,11 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
   //  - Presentation hints                 = PresHint     normal
   //  - SVG Animation (highest pres hint)  = SVGAttrAnimation normal
   //  - Author normal rules                = Document     normal
+  //  - Shadow normal rules                = Shadow       normal
   //  - Override normal rules              = Override     normal
   //  - animation rules                    = Animation    normal
   //  - Author !important rules            = Document     !important
+  //  - Shadow !important rules            = Shadow       !important
   //  - Override !important rules          = Override     !important
   //  - User !important rules              = User         !important
   //  - UA !important rules                = Agent        !important
@@ -1274,8 +1287,8 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
     (*aCollectorFunc)(mRuleProcessors[SheetType::SVGAttrAnimation], aData);
   nsRuleNode* lastSVGAttrAnimationRN = aRuleWalker->CurrentNode();
 
-  aRuleWalker->SetLevel(SheetType::Doc, false, true);
-  OriginRuleState docState;
+  aRuleWalker->SetLevel(SheetType::Shadow, false, true);
+  OriginRuleState shadowState;
   bool cutOffInheritance = false;
   if (mShadowStyleManager && aElement) {
     bool shadowCutOff = false;
@@ -1284,9 +1297,20 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
       static_cast<ElementDependentRuleProcessorData*>(aData),
       &shadowCutOff,
       aRuleWalker,
-      &docState);
+      &shadowState);
     cutOffInheritance = cutOffInheritance || shadowCutOff;
   }
+  // A level that filed nothing leaves no rule node behind, and AddImportant
+  // walks from a level's last node to the previous level's, so without a
+  // node here the walk would run on to the root and re-add everything above.
+  // Where nothing was filed the walker is still on the SVG attribute node,
+  // which is exactly the boundary the level below Shadow needs.
+  shadowState.mLastRN = aRuleWalker->CurrentNode();
+
+  // Binding sheets are document-level and file at the Doc level, not at the
+  // Shadow level the walk above left the walker on.
+  aRuleWalker->SetLevel(SheetType::Doc, false, true);
+  OriginRuleState docState;
   if (mBindingManager && aElement) {
     // We can supply additional document-level sheets that should be walked.
     bool xblCutOff = false;
@@ -1358,11 +1382,13 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
 
   scopedState.AddImportant(this, SheetType::ScopedDoc, docState.mLastRN,
                            aRuleWalker, false);
-  docState.AddImportant(this, SheetType::Doc, lastSVGAttrAnimationRN,
+  docState.AddImportant(this, SheetType::Doc, shadowState.mLastRN,
                         aRuleWalker);
   styleAttrState.AddImportant(this, SheetType::StyleAttr, scopedState.mLastRN,
                               aRuleWalker, false);
-  overrideState.AddImportant(this, SheetType::Override, styleAttrState.mLastRN,
+  shadowState.AddImportant(this, SheetType::Shadow, lastSVGAttrAnimationRN,
+                           aRuleWalker);
+  overrideState.AddImportant(this, SheetType::Override, shadowState.mLastRN,
                              aRuleWalker, false);
 
 #ifdef DEBUG
@@ -1611,6 +1637,7 @@ static const CascadeLevel gCascadeLevels[] = {
   { SheetType::PresHint,         false, false, nsRestyleHint(0) },
   { SheetType::SVGAttrAnimation, false, false, eRestyle_SVGAttrAnimations },
   { SheetType::Doc,              false, false, nsRestyleHint(0) },
+  { SheetType::Shadow,           false, false, nsRestyleHint(0) },
   { SheetType::ScopedDoc,        false, false, nsRestyleHint(0) },
   { SheetType::StyleAttr,        false, true,  eRestyle_StyleAttribute |
                                                eRestyle_StyleAttribute_Animations },
@@ -1620,6 +1647,7 @@ static const CascadeLevel gCascadeLevels[] = {
   { SheetType::Doc,              true,  false, nsRestyleHint(0) },
   { SheetType::StyleAttr,        true,  false, eRestyle_StyleAttribute |
                                                eRestyle_StyleAttribute_Animations },
+  { SheetType::Shadow,           true,  false, nsRestyleHint(0) },
   { SheetType::Override,         true,  false, nsRestyleHint(0) },
   { SheetType::User,             true,  false, nsRestyleHint(0) },
   { SheetType::Agent,            true,  false, nsRestyleHint(0) },
@@ -2187,6 +2215,14 @@ nsStyleSet::AppendFontFaceRules(nsTArray<nsFontFaceRuleContainer>& aArray)
                                     (mRuleProcessors[gCSSSheetTypes[i]].get());
     if (ruleProc && !ruleProc->AppendFontFaceRules(presContext, aArray))
       return false;
+  }
+  // @font-face rules authored in a shadow tree belong to no sheet the style
+  // set holds, so they are collected from the shadow roots separately.
+  // Appending them after the document-level sheets lets an inner tree's face
+  // win over an outer one with the same descriptors.
+  if (mShadowStyleManager &&
+      !mShadowStyleManager->AppendFontFaceRules(presContext, aArray)) {
+    return false;
   }
   return true;
 }

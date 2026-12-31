@@ -14,6 +14,7 @@
 
 class nsPresContext;
 class nsRuleWalker;
+struct nsFontFaceRuleContainer;
 struct ElementDependentRuleProcessorData;
 
 namespace mozilla {
@@ -55,6 +56,10 @@ public:
                                  bool* aRulesChanged);
 
   void AppendAllSheets(nsTArray<StyleSheet*>& aArray);
+
+  // Appends the @font-face rules of every shadow tree in this document.
+  bool AppendFontFaceRules(nsPresContext* aPresContext,
+                           nsTArray<nsFontFaceRuleContainer>& aArray);
 
 private:
   ~ShadowStyleManager() {}

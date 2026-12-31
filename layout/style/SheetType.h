@@ -23,6 +23,7 @@ enum class SheetType : uint8_t {
   PresHint,
   SVGAttrAnimation,
   Doc, // CSS
+  Shadow, // CSS
   ScopedDoc,
   StyleAttr,
   Override, // CSS

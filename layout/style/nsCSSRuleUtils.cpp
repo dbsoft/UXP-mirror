@@ -1602,11 +1602,26 @@ nsCSSRuleUtils::SelectorMatchesTree(Element* aPrevElement,
       aFlags = SelectorMatchesTreeFlags(aFlags & ~eLookForRelevantLink);
       aTreeMatchContext.SetHaveRelevantLink();
     }
-    if (SelectorMatches(element,
-                        selector,
-                        nodeContext,
-                        aTreeMatchContext,
-                        SelectorMatchesFlags::IS_NON_SUBJECT)) {
+    bool matched = SelectorMatches(element,
+                                   selector,
+                                   nodeContext,
+                                   aTreeMatchContext,
+                                   SelectorMatchesFlags::IS_NON_SUBJECT);
+    if (matched && aTreeMatchContext.mRestrictToSlottedPseudo) {
+      // A ::slotted() rule's ancestor part must not be taken from another
+      // shadow tree.  The flattened walk crosses into the enclosing tree as
+      // soon as it passes the root it started in, so an ancestor inside some
+      // other tree is not a match for this rule.  Elements with no containing
+      // shadow root are the host and its document ancestors, which :host,
+      // :host-context and plain document selectors are meant to reach.
+      ShadowRoot* scopedShadow = aTreeMatchContext.mScopedRoot
+                                   ? aTreeMatchContext.mScopedRoot->GetShadowRoot()
+                                   : nullptr;
+      ShadowRoot* containingShadow = element->GetContainingShadow();
+      matched = !scopedShadow || !containingShadow ||
+                containingShadow == scopedShadow;
+    }
+    if (matched) {
       // to avoid greedy matching, we need to recur if this is a
       // descendant or general sibling combinator and the next
       // combinator is different, but we can make an exception for
@@ -1635,17 +1650,6 @@ nsCSSRuleUtils::SelectorMatchesTree(Element* aPrevElement,
         aTreeMatchContext.mCurrentStyleScope = styleScope;
       }
       selector = selector->mNext;
-      // A ::slotted() rule's ancestor part must stay inside the shadow
-      // tree that owns the rule.  Testing the matched ancestor for
-      // containment in the scope root is correct for every arrangement;
-      // testing it for equality with the scope root never holds, because
-      // the scope root is a host and the matched ancestor is its slot.
-      if (!selector && aTreeMatchContext.mRestrictToSlottedPseudo &&
-          aTreeMatchContext.mScopedRoot &&
-          !nsContentUtils::ContentIsShadowIncludingDescendantOf(
-            element, aTreeMatchContext.mScopedRoot)) {
-        return false;
-      }
     } else {
       // for adjacent sibling and child combinators, if we didn't find
       // a match, we're done

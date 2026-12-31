@@ -293,7 +293,7 @@ ShadowRoot::EnsureRuleProcessor()
       }
     }
     if (!sheets.IsEmpty()) {
-      mRuleProcessor = new nsCSSRuleProcessor(Move(sheets), SheetType::Doc,
+      mRuleProcessor = new nsCSSRuleProcessor(Move(sheets), SheetType::Shadow,
                                               nullptr, nullptr);
     }
   }
@@ -331,6 +331,9 @@ ShadowRoot::StyleSheetChanged()
     OwnerDoc()->BeginUpdate(UPDATE_STYLE);
     shell->RecordShadowStyleChange(this);
     OwnerDoc()->EndUpdate(UPDATE_STYLE);
+    // The user font set is built from the sheet list, which does not include
+    // shadow trees, so @font-face changes here have to force a rebuild.
+    OwnerDoc()->RebuildUserFontSet();
   }
 }
 

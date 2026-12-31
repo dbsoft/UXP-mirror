@@ -131,7 +131,10 @@ enum class SelectorParsingFlags {
   eInheritNamespace        = 1 << 4,
   eForceEmptyList          = 1 << 5,
   eIsRelativeSelector      = 1 << 6,
-  eInsideHas               = 1 << 7
+  eInsideHas               = 1 << 7,
+  // The forgiving pseudo-classes (:is(), :where()) are parsed without
+  // their forgiving behaviour, as required by @supports selector().
+  eIsUnforgiving           = 1 << 8
 };
 MOZ_MAKE_ENUM_CLASS_BITWISE_OPERATORS(SelectorParsingFlags)
 
@@ -701,7 +704,9 @@ public:
   nsresult ParseSelectorString(const nsSubstring& aSelectorString,
                                nsIURI* aURL, // for error reporting
                                uint32_t aLineNumber, // for error reporting
-                               nsCSSSelectorList **aSelectorList);
+                               nsCSSSelectorList **aSelectorList,
+                               SelectorParsingFlags aFlags =
+                                 SelectorParsingFlags::eNone);
 
   already_AddRefed<nsCSSKeyframeRule>
   ParseKeyframeRule(const nsSubstring& aBuffer,
@@ -2922,14 +2927,14 @@ nsresult
 CSSParserImpl::ParseSelectorString(const nsSubstring& aSelectorString,
                                    nsIURI* aURI, // for error reporting
                                    uint32_t aLineNumber, // for error reporting
-                                   nsCSSSelectorList **aSelectorList)
+                                   nsCSSSelectorList **aSelectorList,
+                                   SelectorParsingFlags aFlags)
 {
   nsCSSScanner scanner(aSelectorString, aLineNumber);
   css::ErrorReporter reporter(scanner, mSheet, mChildLoader, aURI);
   InitScanner(scanner, reporter, aURI, aURI, nullptr);
 
-  SelectorParsingFlags flags = SelectorParsingFlags::eNone;
-  bool success = ParseSelectorList(*aSelectorList, char16_t(0), flags);
+  bool success = ParseSelectorList(*aSelectorList, char16_t(0), aFlags);
 
   // We deliberately do not call OUTPUT_ERROR here, because all our
   // callers map a failure return to a JS exception, and if that JS
@@ -6331,167 +6336,6 @@ CSSParserImpl::ParseSupportsMozBoolPrefName(bool& aConditionMet)
   return true;
 }
 
-/*
-  builds selector strings with proper formatting and spacing.
-  reconstructs selectors from tokens.
-*/
-static void
-AppendSelectorToken(const nsCSSToken& aToken,
-                   nsAutoString& aSelectorText,
-                   int32_t& aParenDepth, 
-                   bool& aHasContent)
-{
-  aHasContent = true;
-  
-  // space calculation depending on paren nesting
-  bool needSpace = false;
-  if (!aSelectorText.IsEmpty()) {
-    char16_t lastChar = aSelectorText.Last();
-    
-    // nth-child formulas: no spaces inside paren
-    if (aParenDepth > 0) {
-      // add space before and after 'of'
-      if (aToken.mType == eCSSToken_Ident && aToken.mIdent.LowerCaseEqualsLiteral("of")) {
-        needSpace = true;
-      }
-      else if (aToken.mType != eCSSToken_Ident && lastChar != '(' && lastChar != ' ' && 
-               aSelectorText.Length() >= 2) {
-        nsAutoString lastTwo;
-        if (aSelectorText.Length() >= 2) {
-          lastTwo = Substring(aSelectorText, aSelectorText.Length() - 2, 2);
-          if (lastTwo.EqualsLiteral("of")) {
-            needSpace = true;
-          }
-        }
-      }
-    } else {
-      // normal case: standard spacing rules (add space before 
-      // identifiers/classes if last char is alphanumeric)
-      if ((aToken.mType == eCSSToken_Ident || aToken.mType == eCSSToken_Symbol) &&
-        std::string(" :.#[(>+~," ).find(lastChar) == std::string::npos) {
-  
-        static const std::regex letter_regex("[a-zA-Z]");
-        static const std::regex ident_regex("[a-zA-Z0-9)]");
-        std::string lastCharStr(1, lastChar);
-  
-        // special case: if it follows an identifier, add space before '.'
-        if (aToken.mType == eCSSToken_Symbol && aToken.mSymbol == '.' &&
-            std::regex_match(lastCharStr, letter_regex)) {
-            needSpace = true;
-        }
-        // add space between consecutive identifiers
-        else if (aToken.mType == eCSSToken_Ident &&
-                std::regex_match(lastCharStr, ident_regex)) {
-            needSpace = true;
-        }
-      }
-    }
-  }
-  
-  // token reconstruction
-  switch (aToken.mType) {
-    case eCSSToken_Ident:
-      if (needSpace) aSelectorText.Append(' ');
-      aSelectorText.Append(aToken.mIdent);
-      break;
-      
-    case eCSSToken_AtKeyword:
-      if (needSpace) aSelectorText.Append(' ');
-      aSelectorText.Append('@');
-      aSelectorText.Append(aToken.mIdent);
-      break;
-      
-    case eCSSToken_ID:
-      aSelectorText.Append('#');
-      aSelectorText.Append(aToken.mIdent);
-      break;
-      
-    case eCSSToken_Hash:
-      aSelectorText.Append('#');
-      aSelectorText.Append(aToken.mIdent);
-      break;
-      
-    case eCSSToken_Symbol:
-      if ((aToken.mSymbol == '+' || aToken.mSymbol == '-') && aParenDepth > 0) {
-        aSelectorText.Append(aToken.mSymbol);
-      }
-
-      // add spaces around combinators (at top level)
-      else if ((aToken.mSymbol == '+' || aToken.mSymbol == '>' || aToken.mSymbol == '~') && aParenDepth == 0) {
-        if (!aSelectorText.IsEmpty() && aSelectorText.Last() != ' ') {
-          aSelectorText.Append(' ');
-        }
-        aSelectorText.Append(aToken.mSymbol);
-        aSelectorText.Append(' ');
-      }
-
-      else if (aToken.mSymbol == '.' && !aSelectorText.IsEmpty()) {
-        char16_t lastChar = aSelectorText.Last();
-        if ((lastChar >= 'a' && lastChar <= 'z') || (lastChar >= 'A' && lastChar <= 'Z')) {
-          aSelectorText.Append(' ');
-        }
-        aSelectorText.Append(aToken.mSymbol);
-      }
-      else {
-        aSelectorText.Append(aToken.mSymbol);
-      }
-      break;
-      
-    case eCSSToken_String:
-      if (needSpace) aSelectorText.Append(' ');
-      aSelectorText.Append('"');
-      aSelectorText.Append(aToken.mIdent);
-      aSelectorText.Append('"');
-      break;
-      
-    case eCSSToken_Function:
-      if (needSpace) aSelectorText.Append(' ');
-      aSelectorText.Append(aToken.mIdent);
-      aSelectorText.Append('(');
-      aParenDepth++;
-      break;
-      
-    case eCSSToken_Number:
-      if (aToken.mHasSign && aParenDepth > 0) {
-        if (aToken.mNumber >= 0) {
-          aSelectorText.Append('+');
-        } else {
-          aSelectorText.Append('-');
-        }
-        if (std::abs(aToken.mNumber) == floor(std::abs(aToken.mNumber))) {
-          aSelectorText.AppendInt(int32_t(std::abs(aToken.mNumber)));
-        } else {
-          aSelectorText.AppendFloat(std::abs(aToken.mNumber));
-        }
-      } else {
-        if (needSpace) aSelectorText.Append(' ');
-        if (aToken.mNumber == floor(aToken.mNumber)) {
-          aSelectorText.AppendInt(int32_t(aToken.mNumber));
-        } else {
-          aSelectorText.AppendFloat(aToken.mNumber);
-        }
-      }
-      break;
-      
-    case eCSSToken_Dimension:
-      if (needSpace) aSelectorText.Append(' ');
-      if (aToken.mNumber == floor(aToken.mNumber)) {
-        aSelectorText.AppendInt(int32_t(aToken.mNumber));
-      } else {
-        aSelectorText.AppendFloat(aToken.mNumber);
-      }
-      aSelectorText.Append(aToken.mIdent);
-      break;
-      
-    default:
-      if (!aToken.mIdent.IsEmpty()) {
-        if (needSpace) aSelectorText.Append(' ');
-        aSelectorText.Append(aToken.mIdent);
-      }
-      break;
-  }
-}
-
 // supports_selector
 //   : 'selector(' single_selector ')'
 //   ;
@@ -6502,39 +6346,43 @@ CSSParserImpl::ParseSupportsSelector(bool& aConditionMet)
 
   nsAutoString selectorText;
   bool foundClosingParen = false;
-  bool hasContent = false;
   int32_t parenDepth = 0;
-  
+
+  // Capture the raw text of the argument instead of rebuilding it from
+  // tokens: GetToken discards whitespace, so reconstruction cannot tell
+  // "div.a" from "div .a".
+  mScanner->StartRecording();
 
   while (true) { 
     // fail unexpected EOF
-    if (!GetToken(true)) {
+    if (!GetToken(false)) {
+      mScanner->StopRecording();
       return false; 
     }
-    
+
     if (mToken.IsSymbol(')')) {
       if (parenDepth == 0) {
         foundClosingParen = true;
         break;
       } else {
         parenDepth--;
-        selectorText.Append(mToken.mSymbol);
       }
     } else if (mToken.IsSymbol('(')) {
       parenDepth++;
-      selectorText.Append(mToken.mSymbol);
-    } else {
-      AppendSelectorToken(mToken, selectorText, parenDepth, hasContent);
+    } else if (mToken.mType == eCSSToken_Function) {
+      parenDepth++;
     }
   }
-  
+
+  mScanner->StopRecording(selectorText);
+
   if (!foundClosingParen) {
     return false;
   }
-  
-  if (!hasContent) {
-    aConditionMet = false;
-    return true;
+
+  // The closing ')' was recorded along with the selector text.
+  if (!selectorText.IsEmpty() && selectorText.Last() == ')') {
+    selectorText.Truncate(selectorText.Length() - 1);
   }
   
   selectorText.CompressWhitespace(true, true);
@@ -6573,9 +6421,10 @@ CSSParserImpl::ParseSupportsSelector(bool& aConditionMet)
   tempParser.SetChildLoader(mChildLoader);
   
   // check support
-  SelectorParsingFlags flags = SelectorParsingFlags::eNone;
+  SelectorParsingFlags flags = SelectorParsingFlags::eIsUnforgiving;
   nsCSSSelectorList* selectorList = nullptr;
-  bool supportSuccess = tempParser.ParseSelectorString(selectorText, mSheetURI, 0, &selectorList) == NS_OK;
+  bool supportSuccess = tempParser.ParseSelectorString(selectorText, mSheetURI, 0,
+                                                       &selectorList, flags) == NS_OK;
 
   // clean up
   if (selectorList) {
@@ -8196,7 +8045,21 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
         // allowed to follow a pseudo-element, but must treat any selector
         // that is not of the same type as invalid. It doesn't make any
         // sense, but that's the behavior of other tainted browsers.
-        forceEmptyList = true;
+        //
+        // Hybrid pseudo-elements (::slotted(), ::part()) are modelled as
+        // pseudo-classes here, so their argument is parsed normally and
+        // the list is not emptied. @supports selector() parses
+        // non-forgivingly, where such a pseudo-class is not allowed after
+        // a pseudo-element at all.
+        if (aSelector.IsHybridPseudoElement()) {
+          if (aFlags & SelectorParsingFlags::eIsUnforgiving) {
+            REPORT_UNEXPECTED_TOKEN(PEPseudoClassNotUserAction);
+            UngetToken();
+            return eSelectorParsingStatus_Error;
+          }
+        } else {
+          forceEmptyList = true;
+        }
       } else if (!supportsUserAction || !pseudoClassIsUserAction) {
         // CSS 4 Selectors says that pseudo-elements can only be followed by
         // a user action pseudo-class.
@@ -8237,6 +8100,9 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
       }
       if (aFlags & SelectorParsingFlags::eInsideHas) {
         flags |= SelectorParsingFlags::eInsideHas;
+      }
+      if (aFlags & SelectorParsingFlags::eIsUnforgiving) {
+        flags |= SelectorParsingFlags::eIsUnforgiving;
       }
       if (aFlags & SelectorParsingFlags::eForceEmptyList ||
           forceEmptyList) {
@@ -8364,7 +8230,7 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
 
       // Pseudo-elements can only be followed by user action pseudo-classes
       // or be the end of the selector.  So the next non-whitespace token must
-      // be ':', '{' or ',' or EOF.
+      // be ':', '{', ',' or ')', or EOF.
       if (!GetToken(true)) { // premature eof is ok (here!)
         return eSelectorParsingStatus_Done;
       }
@@ -8372,7 +8238,8 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
         UngetToken();
         return eSelectorParsingStatus_Continue;
       }
-      if ((mToken.IsSymbol('{') || mToken.IsSymbol(','))) {
+      if (mToken.IsSymbol('{') || mToken.IsSymbol(',') ||
+          mToken.IsSymbol(')')) {
         UngetToken();
         return eSelectorParsingStatus_Done;
       }
@@ -8736,13 +8603,22 @@ CSSParserImpl::ParsePseudoClassWithSelectorListArg(nsCSSSelector& aSelector,
     aFlags |= SelectorParsingFlags::eIsRelativeSelector |
               SelectorParsingFlags::eInsideHas;
   } else if (nsCSSPseudoClasses::HasForgivingSelectorListArg(aType)) {
-    aFlags |= SelectorParsingFlags::eIsForgiving;
+    if (aFlags & SelectorParsingFlags::eIsUnforgiving) {
+      aFlags |= SelectorParsingFlags::eDisallowCombinators;
+    } else {
+      aFlags |= SelectorParsingFlags::eIsForgiving;
+    }
   } else if (isSingleSelector || aType == CSSPseudoClassType::mozAny) {
     aFlags |= SelectorParsingFlags::eDisallowCombinators;
   } else if (aType == CSSPseudoClassType::negation) {
     aFlags |= SelectorParsingFlags::eInheritNamespace;
   }
-  aFlags |= SelectorParsingFlags::eDisallowPseudoElements;
+  // A forgiving selector list following a hybrid pseudo-element keeps
+  // pseudo-elements in its argument; elsewhere they are not allowed.
+  if (!aSelector.IsHybridPseudoElement() ||
+      !nsCSSPseudoClasses::HasForgivingSelectorListArg(aType)) {
+    aFlags |= SelectorParsingFlags::eDisallowPseudoElements;
+  }
 
   nsAutoPtr<nsCSSSelectorList> slist;
   if (! ParseSelectorList(*getter_Transfers(slist),

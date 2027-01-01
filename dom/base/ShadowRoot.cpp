@@ -320,6 +320,19 @@ ShadowRoot::GetFontFaceSet()
 nsCSSRuleProcessor*
 ShadowRoot::EnsureRuleProcessor()
 {
+  // A sheet that is applicable but still being parsed gives a rule processor
+  // with an empty cascade, and CascadeLayer::AddRules consumes the layer's
+  // rule list exactly once, so nothing refills it afterwards.  Drop such a
+  // processor so the next use rebuilds it, rather than caching the empty
+  // cascade for the life of the root.
+  if (mRuleProcessor) {
+    for (RefPtr<StyleSheet>& sheet : mStyleSheets) {
+      if (sheet && sheet->IsApplicable() && !sheet->HasRules()) {
+        mRuleProcessor = nullptr;
+        break;
+      }
+    }
+  }
   if (!mRuleProcessor) {
     nsTArray<RefPtr<CSSStyleSheet>> sheets;
     for (RefPtr<StyleSheet>& sheet : mStyleSheets) {

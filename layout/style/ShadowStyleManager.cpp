@@ -67,6 +67,21 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
 
   NS_ASSERTION(aData->mElement, "How did that happen?");
 
+  // Every step below rewrites shared context state on the TreeMatchContext.
+  // Style resolution can re-enter itself during a walk, and a nested walk
+  // would otherwise flatten that state to false/null for the rest of the
+  // outer walk: the :host case would then compare against a stale scope
+  // root and the rule would fail to match.  Save what the caller had and
+  // put it back, both between steps and at the end.
+  nsIContent* oldScopedRoot = aData->mTreeMatchContext.mScopedRoot;
+  const bool oldOnlyMatchHostPseudo =
+    aData->mTreeMatchContext.mOnlyMatchHostPseudo;
+  const bool oldRestrictToSlottedPseudo =
+    aData->mTreeMatchContext.mRestrictToSlottedPseudo;
+  const bool oldForAssignedSlot =
+    aData->mTreeMatchContext.mForAssignedSlot;
+  const bool oldElementIsFeatureless = aData->mElementIsFeatureless;
+
   // 1. Walk the rules in the element's own shadow root for :host / :host().
   aData->mTreeMatchContext.mOnlyMatchHostPseudo = true;
   aData->mElementIsFeatureless = true;
@@ -78,8 +93,8 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
     }
   }
 
-  aData->mElementIsFeatureless = false;
-  aData->mTreeMatchContext.mOnlyMatchHostPseudo = false;
+  aData->mElementIsFeatureless = oldElementIsFeatureless;
+  aData->mTreeMatchContext.mOnlyMatchHostPseudo = oldOnlyMatchHostPseudo;
 
   // 2. Walk enclosing shadow roots for ::slotted() rules if assigned to a slot.
   if (aData->mElement->GetAssignedSlot()) {
@@ -117,8 +132,8 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
       }
     }
 
-    aData->mTreeMatchContext.mForAssignedSlot = false;
-    aData->mTreeMatchContext.mRestrictToSlottedPseudo = false;
+    aData->mTreeMatchContext.mForAssignedSlot = oldForAssignedSlot;
+    aData->mTreeMatchContext.mRestrictToSlottedPseudo = oldRestrictToSlottedPseudo;
   }
 
   // 3. Walk enclosing shadow roots above the containing one for ::part() rules.
@@ -146,7 +161,7 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
         WalkRuleProcessors(ruleProc, aFunc, aData, aRuleWalker, aState);
       }
     }
-    aData->mTreeMatchContext.mOnlyMatchHostPseudo = false;
+    aData->mTreeMatchContext.mOnlyMatchHostPseudo = oldOnlyMatchHostPseudo;
   }
 
   // 4. Walk the containing shadow root for elements inside a shadow tree.
@@ -159,7 +174,12 @@ ShadowStyleManager::WalkRules(nsIStyleRuleProcessor::EnumFunc aFunc,
     *aCutOffInheritance = true;
   }
 
-  aData->mTreeMatchContext.mScopedRoot = nullptr;
+  aData->mTreeMatchContext.mScopedRoot = oldScopedRoot;
+  aData->mTreeMatchContext.mOnlyMatchHostPseudo = oldOnlyMatchHostPseudo;
+  aData->mTreeMatchContext.mRestrictToSlottedPseudo =
+    oldRestrictToSlottedPseudo;
+  aData->mTreeMatchContext.mForAssignedSlot = oldForAssignedSlot;
+  aData->mElementIsFeatureless = oldElementIsFeatureless;
 }
 
 void

@@ -12273,6 +12273,12 @@ nsIDocument::FlushUserFontSet()
         changed = mFontFaceSet->UpdateRules(rules);
       }
 
+      // Shadow trees keep their own sets so their faces do not leak out; the
+      // document set above no longer receives them.
+      if (shell) {
+        shell->StyleSet()->UpdateShadowFontSets();
+      }
+
       // We need to enqueue a style change reflow (for later) to
       // reflect that we're modifying @font-face rules.  (However,
       // without a reflow, nothing will happen to start any downloads

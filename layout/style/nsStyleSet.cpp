@@ -2216,15 +2216,18 @@ nsStyleSet::AppendFontFaceRules(nsTArray<nsFontFaceRuleContainer>& aArray)
     if (ruleProc && !ruleProc->AppendFontFaceRules(presContext, aArray))
       return false;
   }
-  // @font-face rules authored in a shadow tree belong to no sheet the style
-  // set holds, so they are collected from the shadow roots separately.
-  // Appending them after the document-level sheets lets an inner tree's face
-  // win over an outer one with the same descriptors.
-  if (mShadowStyleManager &&
-      !mShadowStyleManager->AppendFontFaceRules(presContext, aArray)) {
-    return false;
-  }
   return true;
+}
+
+void
+nsStyleSet::UpdateShadowFontSets()
+{
+  NS_ENSURE_FALSE(mInShutdown, );
+  NS_ASSERTION(mBatching == 0, "rule processors out of date");
+
+  if (mShadowStyleManager) {
+    mShadowStyleManager->UpdateFontSets(PresContext());
+  }
 }
 
 nsCSSKeyframesRule*

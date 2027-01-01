@@ -100,6 +100,19 @@ NS_INTERFACE_MAP_END
 NS_IMPL_ADDREF(Declaration)
 NS_IMPL_RELEASE(Declaration)
 
+mozilla::StyleSheet*
+ImportantStyleData::GetStyleSheet() const
+{
+  return const_cast<ImportantStyleData*>(this)->Declaration()->GetStyleSheet();
+}
+
+mozilla::StyleSheet*
+Declaration::GetStyleSheet() const
+{
+  css::Rule* rule = GetOwningRule();
+  return rule ? rule->GetStyleSheet() : nullptr;
+}
+
 /* virtual */ void
 Declaration::MapRuleInfoInto(nsRuleData* aRuleData)
 {

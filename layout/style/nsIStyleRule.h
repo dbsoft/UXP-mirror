@@ -19,6 +19,10 @@
 class nsCSSValue;
 struct nsRuleData;
 
+namespace mozilla {
+class StyleSheet;
+}
+
 // IID for the nsIStyleRule interface {f75f3f70-435d-43a6-a01b-65970489ca26}
 #define NS_ISTYLE_RULE_IID     \
 { 0xf75f3f70, 0x435d, 0x43a6, \
@@ -58,6 +62,14 @@ struct nsRuleData;
 class nsIStyleRule : public nsISupports {
 public:
   NS_DECLARE_STATIC_IID_ACCESSOR(NS_ISTYLE_RULE_IID)
+
+  /**
+   * The sheet this rule came from, or null for rules that belong to no sheet
+   * (the initial-value and property-restriction rules).  Lets a matched rule
+   * be attributed to the tree it was authored in when the cascade level on
+   * its own is not enough.
+   */
+  virtual mozilla::StyleSheet* GetStyleSheet() const { return nullptr; }
 
   /**
    * |nsIStyleRule::MapRuleInfoInto| is a request to copy all stylistic

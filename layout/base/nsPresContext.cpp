@@ -67,6 +67,7 @@
 #include "nsIDOMChromeWindow.h"
 #include "nsFrameLoader.h"
 #include "mozilla/dom/FontFaceSet.h"
+#include "mozilla/dom/ShadowRoot.h"
 #include "nsContentUtils.h"
 #include "nsPIWindowRoot.h"
 #include "mozilla/Preferences.h"
@@ -326,6 +327,7 @@ nsPresContext::Destroy()
                                   "nglayout.debug.paint_flashing_chrome",
                                   this);
 
+  mFontScopeStack.Clear();
   mRefreshDriver = nullptr;
 }
 
@@ -2081,6 +2083,16 @@ nsPresContext::HasAuthorSpecifiedRules(const nsIFrame *aFrame,
 gfxUserFontSet*
 nsPresContext::GetUserFontSet(bool aFlushUserFontSet)
 {
+  mozilla::dom::ShadowRoot* scope = CurrentFontScope();
+  if (scope) {
+    // A font-family declaration from a shadow tree wins here, so resolve the
+    // face set against that tree instead of the document's.  Fall back to the
+    // document set when the tree declares no @font-face rules of its own, so
+    // document faces remain reachable from inside the tree.
+    if (gfxUserFontSet* scopedSet = scope->GetUserFontSet(aFlushUserFontSet)) {
+      return scopedSet;
+    }
+  }
   return mDocument->GetUserFontSet(aFlushUserFontSet);
 }
 

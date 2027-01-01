@@ -78,6 +78,7 @@ class LayerManager;
 } // namespace layers
 namespace dom {
 class Element;
+class ShadowRoot;
 } // namespace dom
 } // namespace mozilla
 
@@ -940,6 +941,24 @@ public:
   // user font set is changed and fonts become unavailable).
   void UserFontSetUpdated(gfxUserFontEntry* aUpdatedFont = nullptr);
 
+  // The shadow root whose @font-face rules supply the font set for the style
+  // currently being computed.  Pushed by the style system while a font-family
+  // declaration that came from that tree is being resolved, and consulted by
+  // GetUserFontSet so that shadow @font-face rules stay inside their tree.
+  void PushFontScope(mozilla::dom::ShadowRoot* aScope)
+  {
+    mFontScopeStack.AppendElement(aScope);
+  }
+  void PopFontScope()
+  {
+    NS_ASSERTION(!mFontScopeStack.IsEmpty(), "unbalanced font scope");
+    mFontScopeStack.RemoveElementAt(mFontScopeStack.Length() - 1);
+  }
+  mozilla::dom::ShadowRoot* CurrentFontScope() const
+  {
+    return mFontScopeStack.IsEmpty() ? nullptr : mFontScopeStack.LastElement();
+  }
+
   gfxMissingFontRecorder *MissingFontRecorder() { return mMissingFonts; }
   void NotifyMissingFonts();
 
@@ -1283,6 +1302,7 @@ protected:
   float                 mFullZoom;      // Page zoom, defaults to 1.0
   float                 mOverrideDPPX;   // DPPX overrided, defaults to 0.0
   gfxSize               mLastFontInflationScreenSize;
+  AutoTArray<mozilla::dom::ShadowRoot*, 2> mFontScopeStack;
 
   int32_t               mCurAppUnitsPerDevPixel;
   int32_t               mAutoQualityMinFontSizePixelsPref;

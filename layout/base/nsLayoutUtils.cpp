@@ -20,6 +20,7 @@
 #include "mozilla/Maybe.h"
 #include "mozilla/MemoryReporting.h"
 #include "mozilla/dom/ContentChild.h"
+#include "mozilla/ScopeExit.h"
 #include "mozilla/Unused.h"
 #include "nsCharTraits.h"
 #include "nsFontMetrics.h"
@@ -4254,6 +4255,15 @@ nsLayoutUtils::GetFontMetricsForStyleContext(nsStyleContext* aStyleContext,
                                              uint8_t aVariantWidth)
 {
   nsPresContext* pc = aStyleContext->PresContext();
+  mozilla::dom::ShadowRoot* scope = aStyleContext->StyleFont()->mFontScope;
+  if (scope) {
+    pc->PushFontScope(scope);
+  }
+  auto popScope = MakeScopeExit([&] {
+    if (scope) {
+      pc->PopFontScope();
+    }
+  });
 
   WritingMode wm(aStyleContext);
   const nsStyleFont* styleFont = aStyleContext->StyleFont();

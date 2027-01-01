@@ -205,6 +205,12 @@ public:
   void RemoveAdopter(nsIDocument* aDocument);
   void AddAdopter(dom::ShadowRoot* aShadowRoot);
   void RemoveAdopter(dom::ShadowRoot* aShadowRoot);
+  // Shadow roots currently adopting this constructed sheet.  Weak; roots
+  // unadopt on unlink and destruction.  Used to scope @font-face rules.
+  const nsTArray<dom::ShadowRoot*>& AdopterShadowRoots() const
+  {
+    return mAdopterShadowRoots;
+  }
 
 private:
   // Get a handle to the various stylesheet bits which live on the 'inner' for

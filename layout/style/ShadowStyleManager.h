@@ -57,9 +57,8 @@ public:
 
   void AppendAllSheets(nsTArray<StyleSheet*>& aArray);
 
-  // Appends the @font-face rules of every shadow tree in this document.
-  bool AppendFontFaceRules(nsPresContext* aPresContext,
-                           nsTArray<nsFontFaceRuleContainer>& aArray);
+  // Rebuild every shadow tree's own font set from its own sheets.
+  void UpdateFontSets(nsPresContext* aPresContext);
 
 private:
   ~ShadowStyleManager() {}

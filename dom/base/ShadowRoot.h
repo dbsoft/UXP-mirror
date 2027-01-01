@@ -16,6 +16,7 @@
 #include "nsXBLBinding.h"
 
 class nsCSSRuleProcessor;
+class gfxUserFontSet;
 class nsIAtom;
 class nsIContent;
 class nsXBLPrototypeBinding;
@@ -28,6 +29,7 @@ class EventChainPreVisitor;
 namespace dom {
 
 class Element;
+class FontFaceSet;
 
 class ShadowRoot final : public DocumentFragment,
                          public DocumentOrShadowRoot,
@@ -120,6 +122,12 @@ public:
   void ClearRuleProcessor();
   void AppendAllSheets(nsTArray<StyleSheet*>& aArray) const;
 
+  // The font set for faces declared in this tree's sheets.  Created lazily.
+  // Scoped font faces live here rather than in the document's set so that a
+  // face declared inside a shadow tree does not apply to document content
+  // that merely names the same family.
+  FontFaceSet* GetFontFaceSet();
+
   JSObject* WrapObject(JSContext* aCx, JS::Handle<JSObject*> aGivenProto) override;
 
   static ShadowRoot* FromNode(nsINode* aNode);
@@ -135,6 +143,13 @@ public:
   void SetInnerHTML(const nsAString& aInnerHTML, ErrorResult& aError);
   void StyleSheetChanged();
 
+  // This tree's own @font-face rules.  The set is built lazily the first time
+  // something asks for it and is consulted by nsPresContext::GetUserFontSet
+  // while a font-family declaration from this tree is being computed.
+  gfxUserFontSet* GetUserFontSet(bool aFlushUserFontSet = true);
+  void FlushUserFontSet();
+  void RebuildUserFontSet();
+
   bool IsComposedDocParticipant() { return mIsComposedDocParticipant; }
   void SetIsComposedDocParticipant(bool aIsComposedDocParticipant)
   {
@@ -145,6 +160,8 @@ public:
 
 protected:
   virtual ~ShadowRoot();
+
+  void HandleRebuildUserFontSet();
 
   ShadowRootMode mMode;
 
@@ -167,6 +184,11 @@ protected:
   // mark whether it is in the composed document, but we have run out of flags
   // so instead we track it here.
   bool mIsComposedDocParticipant;
+
+  RefPtr<FontFaceSet> mFontFaceSet;
+  bool mFontFaceSetDirty;
+  bool mGetUserFontSetCalled;
+  bool mPostedFlushUserFontSet;
 
   nsresult Clone(mozilla::dom::NodeInfo *aNodeInfo, nsINode **aResult) const override;
 };

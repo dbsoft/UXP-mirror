@@ -136,6 +136,7 @@ nsStyleFont::nsStyleFont(const nsFont& aFont, nsPresContext* aContext)
       NS_POINTS_TO_TWIPS(NS_MATHML_DEFAULT_SCRIPT_MIN_SIZE_PT)))
   , mScriptSizeMultiplier(NS_MATHML_DEFAULT_SCRIPT_SIZE_MULTIPLIER)
   , mLanguage(GetLanguage(aContext))
+  , mFontScope(nullptr)
 {
   MOZ_COUNT_CTOR(nsStyleFont);
   mFont.size = mSize;
@@ -155,6 +156,7 @@ nsStyleFont::nsStyleFont(const nsStyleFont& aSrc)
   , mScriptMinSize(aSrc.mScriptMinSize)
   , mScriptSizeMultiplier(aSrc.mScriptSizeMultiplier)
   , mLanguage(aSrc.mLanguage)
+  , mFontScope(aSrc.mFontScope)
 {
   MOZ_COUNT_CTOR(nsStyleFont);
 }
@@ -203,7 +205,8 @@ nsStyleFont::CalcDifference(const nsStyleFont& aNewData) const
       mExplicitLanguage != aNewData.mExplicitLanguage ||
       mMathVariant != aNewData.mMathVariant ||
       mMathDisplay != aNewData.mMathDisplay ||
-      mMinFontSizeRatio != aNewData.mMinFontSizeRatio) {
+      mMinFontSizeRatio != aNewData.mMinFontSizeRatio ||
+      mFontScope != aNewData.mFontScope) {
     return NS_STYLE_HINT_REFLOW;
   }
 

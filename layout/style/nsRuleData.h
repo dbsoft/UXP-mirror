@@ -23,6 +23,12 @@ class nsPresContext;
 class nsStyleContext;
 struct nsRuleData;
 
+namespace mozilla {
+namespace dom {
+class ShadowRoot;
+} // namespace dom
+} // namespace mozilla
+
 typedef void (*nsPostResolveFunc)(void* aStyleStruct, nsRuleData* aData);
 
 struct nsRuleData
@@ -34,6 +40,16 @@ struct nsRuleData
   int32_t mLayerIndex;
   nsPresContext* const mPresContext;
   nsStyleContext* const mStyleContext;
+
+  // The shadow root whose sheet supplied the winning font-family declaration,
+  // or null when that declaration came from a document sheet.  Filled in by
+  // nsRuleNode as the cascade is walked, and only meaningful while the Font
+  // struct is being computed.  It exists so that font sets can be scoped to
+  // the tree the family was declared in: a face declared in a shadow tree must
+  // not apply to document content that happens to name the same family, but
+  // must apply where the shadow tree itself sets the family (including via
+  // ::slotted()).
+  mozilla::dom::ShadowRoot* mFontFamilyScope = nullptr;
 
   // We store nsCSSValues needed to compute the data for one or more
   // style structs (specified by the bitfield mSIDs).  These are stored

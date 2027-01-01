@@ -58,6 +58,7 @@ public:
   inline ::mozilla::css::Declaration* Declaration();
 
   // nsIStyleRule interface
+  virtual mozilla::StyleSheet* GetStyleSheet() const override;
   virtual void MapRuleInfoInto(nsRuleData* aRuleData) override;
   virtual bool MightMapInheritedStyleData() override;
   virtual bool GetDiscretelyAnimatedCSSValue(nsCSSPropertyID aProperty,
@@ -163,6 +164,7 @@ public:
   already_AddRefed<Declaration> Clone() const;
 
   // nsIStyleRule implementation
+  virtual mozilla::StyleSheet* GetStyleSheet() const override;
   virtual void MapRuleInfoInto(nsRuleData *aRuleData) override;
   virtual bool MightMapInheritedStyleData() override;
   virtual bool GetDiscretelyAnimatedCSSValue(nsCSSPropertyID aProperty,

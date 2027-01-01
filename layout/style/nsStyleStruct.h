@@ -151,6 +151,12 @@ struct Position {
 
 } // namespace mozilla
 
+namespace mozilla {
+namespace dom {
+class ShadowRoot;
+} // namespace dom
+} // namespace mozilla
+
 // The lifetime of these objects is managed by the presshell's arena.
 struct MOZ_NEEDS_MEMMOVABLE_MEMBERS nsStyleFont
 {
@@ -229,6 +235,11 @@ struct MOZ_NEEDS_MEMMOVABLE_MEMBERS nsStyleFont
   nscoord mScriptMinSize;        // [inherited] length
   float   mScriptSizeMultiplier; // [inherited]
   nsCOMPtr<nsIAtom> mLanguage;   // [inherited]
+
+  // The shadow root whose sheet supplied the winning font-family declaration,
+  // or null for a document-level one.  Font sets are scoped by this; see
+  // nsRuleData::mFontFamilyScope.
+  mozilla::dom::ShadowRoot* mFontScope;
 };
 
 struct nsStyleGradientStop

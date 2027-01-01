@@ -5,6 +5,7 @@
 
 #include "mozilla/ShadowStyleManager.h"
 
+#include "mozilla/dom/FontFaceSet.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/HTMLSlotElement.h"
 #include "mozilla/dom/ShadowRoot.h"
@@ -13,8 +14,6 @@
 #include "nsIContent.h"
 #include "nsRuleProcessorData.h"
 #include "nsStyleSet.h"
-#include "FontFace.h"
-#include "nsCSSRules.h"
 
 namespace mozilla {
 
@@ -238,34 +237,19 @@ ShadowStyleManager::AppendAllSheets(nsTArray<StyleSheet*>& aArray)
   }
 }
 
-bool
-ShadowStyleManager::AppendFontFaceRules(
-  nsPresContext* aPresContext,
-  nsTArray<nsFontFaceRuleContainer>& aArray)
+void
+ShadowStyleManager::UpdateFontSets(nsPresContext* aPresContext)
 {
   for (auto iter = mShadowRoots.Iter(); !iter.Done(); iter.Next()) {
     ShadowRoot* shadowRoot = iter.Get()->GetKey();
-    nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor();
-    if (ruleProc && !ruleProc->AppendFontFaceRules(aPresContext, aArray)) {
-      return false;
+    nsTArray<nsFontFaceRuleContainer> rules;
+    if (nsCSSRuleProcessor* ruleProc = shadowRoot->EnsureRuleProcessor()) {
+      ruleProc->AppendFontFaceRules(aPresContext, rules);
+    }
+    if (dom::FontFaceSet* set = shadowRoot->GetFontFaceSet()) {
+      set->UpdateRules(rules);
     }
   }
- for (uint32_t i = 0; i < aArray.Length(); ++i) {
-   nsCSSFontFaceRule* rule = aArray[i].mRule;
-   nsCSSValue familyVal, srcVal;
-   rule->GetDesc(eCSSFontDesc_Family, familyVal);
-   rule->GetDesc(eCSSFontDesc_Src, srcVal);
-   nsString family;
-   if (familyVal.GetUnit() == eCSSUnit_String ||
-       familyVal.GetUnit() == eCSSUnit_Ident) {
-     familyVal.GetStringValue(family);
-   }
-   const nsCSSValue* head = &srcVal;
-   if (srcVal.GetUnit() == eCSSUnit_List && srcVal.GetListValue()) {
-     head = &srcVal.GetListValue()->mValue;
-   }
-  }
-  return true;
 }
 
 } // namespace mozilla

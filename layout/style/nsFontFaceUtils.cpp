@@ -11,12 +11,24 @@
 #include "nsPlaceholderFrame.h"
 #include "nsTArray.h"
 #include "SVGTextFrame.h"
+#include "mozilla/ScopeExit.h"
 
 static bool
 StyleContextContainsFont(nsStyleContext* aStyleContext,
-                         const gfxUserFontSet* aUserFontSet,
                          const gfxUserFontEntry* aFont)
 {
+  nsPresContext* pc = aStyleContext->PresContext();
+  mozilla::dom::ShadowRoot* scope = aStyleContext->StyleFont()->mFontScope;
+  if (scope) {
+    pc->PushFontScope(scope);
+  }
+  auto popScope = MakeScopeExit([&] {
+    if (scope) {
+      pc->PopFontScope();
+    }
+  });
+
+  const gfxUserFontSet* aUserFontSet = pc->GetUserFontSet();
   // if the font is null, simply check to see whether fontlist includes
   // downloadable fonts
   if (!aFont) {
@@ -47,8 +59,7 @@ static bool
 FrameUsesFont(nsIFrame* aFrame, const gfxUserFontEntry* aFont)
 {
   // check the style context of the frame
-  gfxUserFontSet* ufs = aFrame->PresContext()->GetUserFontSet();
-  if (StyleContextContainsFont(aFrame->StyleContext(), ufs, aFont)) {
+  if (StyleContextContainsFont(aFrame->StyleContext(), aFont)) {
     return true;
   }
 
@@ -57,7 +68,7 @@ FrameUsesFont(nsIFrame* aFrame, const gfxUserFontEntry* aFont)
   for (nsStyleContext* extraContext;
        (extraContext = aFrame->GetAdditionalStyleContext(contextIndex));
        ++contextIndex) {
-    if (StyleContextContainsFont(extraContext, ufs, aFont)) {
+    if (StyleContextContainsFont(extraContext, aFont)) {
       return true;
     }
   }

@@ -7,6 +7,10 @@
 #include "mozilla/dom/ShadowRoot.h"
 #include "mozilla/dom/ShadowRootBinding.h"
 #include "mozilla/dom/DocumentFragment.h"
+#include "mozilla/dom/FontFaceSet.h"
+#include "gfxPlatform.h"
+#include "nsPIDOMWindow.h"
+#include "nsStyleSet.h"
 #include "ChildIterator.h"
 #include "nsContentUtils.h"
 #include "nsLayoutUtils.h"
@@ -34,6 +38,7 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED(ShadowRoot,
                                                   DocumentFragment)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDOMStyleSheets)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mAdoptedStyleSheets)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mFontFaceSet)
   for (auto iter = tmp->mIdentifierMap.ConstIter(); !iter.Done();
        iter.Next()) {
     iter.Get()->Traverse(&cb);
@@ -51,6 +56,7 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(ShadowRoot)
     tmp->GetHost()->RemoveMutationObserver(tmp);
   }
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mDOMStyleSheets)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mFontFaceSet)
   for (CSSStyleSheet* sheet : tmp->mAdoptedStyleSheets) {
     sheet->RemoveAdopter(tmp);
   }
@@ -72,6 +78,9 @@ ShadowRoot::ShadowRoot(Element* aElement, bool aClosed,
   , DocumentOrShadowRoot(this)
   , mInsertionPointChanged(false)
   , mIsComposedDocParticipant(false)
+  , mFontFaceSetDirty(false)
+  , mGetUserFontSetCalled(false)
+  , mPostedFlushUserFontSet(false)
 {
   SetHost(aElement);
   mMode = aClosed ? ShadowRootMode::Closed : ShadowRootMode::Open;
@@ -275,6 +284,39 @@ ShadowRoot::RemoveSlot(HTMLSlotElement* aSlot)
   }
 }
 
+// Mirrors nsIDocument::GetUserFontSet: build the set lazily on first use, and
+// flush pending rule changes before handing it out.
+gfxUserFontSet*
+ShadowRoot::GetUserFontSet(bool aFlushUserFontSet)
+{
+  mGetUserFontSetCalled = true;
+
+  if (mFontFaceSetDirty && aFlushUserFontSet) {
+    FlushUserFontSet();
+  }
+
+  if (!mFontFaceSet) {
+    return nullptr;
+  }
+
+  return mFontFaceSet->GetUserFontSet();
+}
+
+dom::FontFaceSet*
+ShadowRoot::GetFontFaceSet()
+{
+  if (!mFontFaceSet) {
+    nsIDocument* doc = OwnerDoc();
+    if (!doc) {
+      return nullptr;
+    }
+    nsCOMPtr<nsPIDOMWindowInner> window =
+      do_QueryInterface(doc->GetScopeObject());
+    mFontFaceSet = new dom::FontFaceSet(window, doc);
+  }
+  return mFontFaceSet;
+}
+
 nsCSSRuleProcessor*
 ShadowRoot::EnsureRuleProcessor()
 {
@@ -326,6 +368,7 @@ void
 ShadowRoot::StyleSheetChanged()
 {
   mRuleProcessor = nullptr;
+  mFontFaceSetDirty = true;
 
   if (nsIPresShell* shell = OwnerDoc()->GetShell()) {
     OwnerDoc()->BeginUpdate(UPDATE_STYLE);
@@ -335,6 +378,90 @@ ShadowRoot::StyleSheetChanged()
     // shadow trees, so @font-face changes here have to force a rebuild.
     OwnerDoc()->RebuildUserFontSet();
   }
+
+  RebuildUserFontSet();
+}
+
+void
+ShadowRoot::FlushUserFontSet()
+{
+  if (!mGetUserFontSetCalled) {
+    return;
+  }
+
+  if (!mFontFaceSetDirty) {
+    return;
+  }
+
+  if (gfxPlatform::GetPlatform()->DownloadableFontsEnabled()) {
+    nsIPresShell* shell = OwnerDoc()->GetShell();
+    nsPresContext* presContext = shell ? shell->GetPresContext() : nullptr;
+
+    // A face authored outside this tree has to stay reachable from inside it,
+    // so the set is built from the document and every enclosing tree as well
+    // as this one, outermost first.  Appending this tree's faces last lets
+    // them win for a family two levels declare.  The document's own set is
+    // untouched, which is what stops a face authored here from leaking out.
+    AutoTArray<ShadowRoot*, 4> chain;
+    for (ShadowRoot* scope = this; scope; ) {
+      chain.AppendElement(scope);
+      nsIContent* host = scope->GetHost();
+      scope = host ? host->GetContainingShadow() : nullptr;
+    }
+
+    nsTArray<nsFontFaceRuleContainer> rules;
+    if (shell && shell->StyleSet()) {
+      shell->StyleSet()->AppendFontFaceRules(rules);
+    }
+    for (uint32_t i = chain.Length(); i-- > 0; ) {
+      if (nsCSSRuleProcessor* ruleProcessor = chain[i]->EnsureRuleProcessor()) {
+        ruleProcessor->AppendFontFaceRules(presContext, rules);
+      }
+    }
+
+    bool changed = false;
+
+    if (!mFontFaceSet && !rules.IsEmpty()) {
+      nsCOMPtr<nsPIDOMWindowInner> window =
+        do_QueryInterface(OwnerDoc()->GetScopeObject());
+      mFontFaceSet = new FontFaceSet(window, OwnerDoc());
+    }
+    if (mFontFaceSet) {
+      changed = mFontFaceSet->UpdateRules(rules);
+    }
+
+    if (changed && presContext) {
+      presContext->UserFontSetUpdated();
+    }
+  }
+
+  mFontFaceSetDirty = false;
+}
+
+void
+ShadowRoot::RebuildUserFontSet()
+{
+  if (!mGetUserFontSetCalled) {
+    // Nothing has asked for this tree's set yet; it will be built on demand.
+    return;
+  }
+
+  mFontFaceSetDirty = true;
+
+  if (!mPostedFlushUserFontSet) {
+    nsCOMPtr<nsIRunnable> ev =
+      NewRunnableMethod(this, &ShadowRoot::HandleRebuildUserFontSet);
+    if (NS_SUCCEEDED(NS_DispatchToCurrentThread(ev))) {
+      mPostedFlushUserFontSet = true;
+    }
+  }
+}
+
+void
+ShadowRoot::HandleRebuildUserFontSet()
+{
+  mPostedFlushUserFontSet = false;
+  FlushUserFontSet();
 }
 
 void

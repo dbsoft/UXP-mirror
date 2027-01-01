@@ -3627,6 +3627,25 @@ nsRuleNode::WalkRuleTree(const nsStyleStructID aSID,
       ruleData.mLevel = ruleNode->GetLevel();
       ruleData.mIsImportantRule = ruleNode->IsImportantRule();
       ruleData.mLayerIndex = ruleNode->GetLayerIndex();
+      if (aSID == eStyleStruct_Font &&
+          ruleNode->GetLevel() == SheetType::Shadow &&
+          ruleData.ValueForFontFamily()->GetUnit() == eCSSUnit_Null) {
+        // This rule wins font-family (MapRuleInfoInto only fills an unset
+        // value), so remember the tree its sheet is scoped to.  Only shadow
+        // rules are filed at SheetType::Shadow, so the cast to css::Rule is
+        // safe even though other levels can hold Declarations.
+        StyleSheet* sheet = rule->GetStyleSheet();
+        nsINode* owner = sheet ? sheet->GetOwnerNode() : nullptr;
+        if (owner && owner->IsContent()) {
+          ruleData.mFontFamilyScope = owner->AsContent()->GetContainingShadow();
+        } else if (sheet && !sheet->AdopterShadowRoots().IsEmpty()) {
+          // Constructed sheet adopted by a shadow root.  A sheet adopted by
+          // several roots is ambiguous here; the first adopter is used.
+          ruleData.mFontFamilyScope = sheet->AdopterShadowRoots()[0];
+        } else {
+          ruleData.mFontFamilyScope = nullptr;
+        }
+      }
       rule->MapRuleInfoInto(&ruleData);
     }
 
@@ -4846,6 +4865,12 @@ nsRuleNode::SetFont(nsPresContext* aPresContext, nsStyleContext* aContext,
   const nsCSSValue* familyValue = aRuleData->ValueForFontFamily();
   NS_ASSERTION(eCSSUnit_Enumerated != familyValue->GetUnit(),
                "system fonts should not be in mFamily anymore");
+  if (familyValue->GetUnit() != eCSSUnit_Null) {
+    // A family was specified here, so the scope is decided here too: null for
+    // a document declaration, the declaring shadow root otherwise.  If no
+    // family was specified the inherited mFontScope stays as it is.
+    aFont->mFontScope = aRuleData->mFontFamilyScope;
+  }
   if (eCSSUnit_FontFamilyList == familyValue->GetUnit()) {
     // set the correct font if we are using DocumentFonts OR we are overriding for XUL
     // MJA: bug 31816
@@ -5517,6 +5542,9 @@ nsRuleNode::ComputeFontData(void* aStartStruct,
     conditions.SetUncacheable();
     nsRuleNode::SetGenericFont(mPresContext, aContext, generic,
                                font);
+    // SetGenericFont assigns over the whole struct from the default font,
+    // which drops the scope the cascade walk recorded.
+    font->mFontScope = aRuleData->mFontFamilyScope;
   }
 
   COMPUTE_END_INHERITED(Font, font)

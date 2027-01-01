@@ -34,6 +34,7 @@
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/HTMLImageElement.h"
 #include "mozilla/dom/HTMLTemplateElement.h"
+#include "mozilla/dom/ShadowRoot.h"
 #include "nsHtml5SVGLoadDispatcher.h"
 #include "nsIURI.h"
 #include "nsIProtocolHandler.h"
@@ -829,8 +830,44 @@ nsHtml5TreeOperation::GetDocumentFragmentForTemplate(nsIContent* aNode)
 {
   dom::HTMLTemplateElement* tempElem =
     static_cast<dom::HTMLTemplateElement*>(aNode);
+  if (dom::ShadowRoot* shadow = tempElem->GetDeclarativeShadowRoot()) {
+    return shadow;
+  }
   RefPtr<dom::DocumentFragment> frag = tempElem->Content();
   return frag;
+}
+
+nsIContent*
+nsHtml5TreeOperation::AttachShadowRootOrAppendTemplate(
+  nsIContent* aTemplate,
+  nsIContent* aParent,
+  nsHtml5DocumentBuilder* aBuilder)
+{
+  dom::HTMLTemplateElement* tempElem =
+    static_cast<dom::HTMLTemplateElement*>(aTemplate);
+
+  // Only a template with a recognised mode on a valid host becomes a
+  // declarative shadow root; anything else stays an ordinary template.
+  nsAutoString mode;
+  if (aParent->IsElement() &&
+      aTemplate->GetAttr(kNameSpaceID_None, nsGkAtoms::shadowrootmode, mode) &&
+      (mode.EqualsLiteral("open") || mode.EqualsLiteral("closed"))) {
+    RefPtr<dom::ShadowRoot> shadowRoot =
+      aParent->AsElement()->AttachDeclarativeShadowRoot(mode);
+    if (shadowRoot) {
+      // The template is not a child of the host; it only keeps the reference
+      // so that the shadow root survives as long as the markup does.
+      tempElem->SetDeclarativeShadowRoot(shadowRoot);
+      nsIContent* result = shadowRoot;
+      if (aBuilder) {
+        aBuilder->HoldElement(shadowRoot.forget());
+      }
+      return result;
+    }
+  }
+
+  Append(aTemplate, aParent, aBuilder);
+  return GetDocumentFragmentForTemplate(aTemplate);
 }
 
 nsIContent*
@@ -1030,6 +1067,13 @@ nsHtml5TreeOperation::Perform(nsHtml5TreeOpExecutor* aBuilder,
     case eTreeOpGetDocumentFragmentForTemplate: {
       nsIContent* node = *(mOne.node);
       *mTwo.node = GetDocumentFragmentForTemplate(node);
+      return NS_OK;
+    }
+    case eTreeOpAttachShadowRootOrAppendTemplate: {
+      nsIContent* templateNode = *(mOne.node);
+      nsIContent* parent = *(mTwo.node);
+      *mThree.node = AttachShadowRootOrAppendTemplate(templateNode, parent,
+                                                      aBuilder);
       return NS_OK;
     }
     case eTreeOpGetFosterParent: {

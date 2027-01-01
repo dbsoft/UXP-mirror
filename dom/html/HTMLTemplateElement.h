@@ -14,6 +14,8 @@
 namespace mozilla {
 namespace dom {
 
+class ShadowRoot;
+
 class HTMLTemplateElement final : public nsGenericHTMLElement
 {
 public:
@@ -27,10 +29,25 @@ public:
 
   virtual nsresult Clone(mozilla::dom::NodeInfo *aNodeInfo, nsINode **aResult) const override;
 
+  // A template with shadowrootmode never gets contents of its own: its
+  // children are parsed straight into the shadow root attached to the parent,
+  // so content() has to report nothing.
   DocumentFragment* Content()
   {
-    return mContent;
+    return mDeclarativeShadowRoot ? nullptr : mContent.get();
   }
+
+  bool IsDeclarativeShadowRoot() const
+  {
+    return !!mDeclarativeShadowRoot;
+  }
+
+  ShadowRoot* GetDeclarativeShadowRoot() const
+  {
+    return mDeclarativeShadowRoot;
+  }
+
+  void SetDeclarativeShadowRoot(ShadowRoot* aShadowRoot);
 
 protected:
   virtual ~HTMLTemplateElement();
@@ -38,6 +55,7 @@ protected:
   virtual JSObject* WrapNode(JSContext *aCx, JS::Handle<JSObject*> aGivenProto) override;
 
   RefPtr<DocumentFragment> mContent;
+  RefPtr<ShadowRoot> mDeclarativeShadowRoot;
 };
 
 } // namespace dom

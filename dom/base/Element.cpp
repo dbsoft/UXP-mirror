@@ -1106,6 +1106,32 @@ Element::GetSlot(nsAString& aName)
   GetAttr(kNameSpaceID_None, nsGkAtoms::slot, aName);
 }
 
+// Returns whether aName is a local name that may host a shadow root:
+// https://dom.spec.whatwg.org/#dom-element-attachshadow step 2.
+static bool
+IsValidShadowHostName(nsIAtom* aName)
+{
+  return nsContentUtils::IsCustomElementName(aName) ||
+         aName == nsGkAtoms::article ||
+         aName == nsGkAtoms::aside ||
+         aName == nsGkAtoms::blockquote ||
+         aName == nsGkAtoms::body ||
+         aName == nsGkAtoms::div ||
+         aName == nsGkAtoms::footer ||
+         aName == nsGkAtoms::h1 ||
+         aName == nsGkAtoms::h2 ||
+         aName == nsGkAtoms::h3 ||
+         aName == nsGkAtoms::h4 ||
+         aName == nsGkAtoms::h5 ||
+         aName == nsGkAtoms::h6 ||
+         aName == nsGkAtoms::header ||
+         aName == nsGkAtoms::main ||
+         aName == nsGkAtoms::nav ||
+         aName == nsGkAtoms::p ||
+         aName == nsGkAtoms::section ||
+         aName == nsGkAtoms::span;
+}
+
 // https://dom.spec.whatwg.org/#dom-element-shadowroot
 ShadowRoot*
 Element::GetShadowRootByMode() const
@@ -1146,25 +1172,7 @@ Element::AttachShadow(const ShadowRootInit& aInit, ErrorResult& aError)
    *    then throw a "NotSupportedError" DOMException.
    */
   nsIAtom* nameAtom = NodeInfo()->NameAtom();
-  if (!(nsContentUtils::IsCustomElementName(nameAtom) ||
-        nameAtom == nsGkAtoms::article ||
-        nameAtom == nsGkAtoms::aside ||
-        nameAtom == nsGkAtoms::blockquote ||
-        nameAtom == nsGkAtoms::body ||
-        nameAtom == nsGkAtoms::div ||
-        nameAtom == nsGkAtoms::footer ||
-        nameAtom == nsGkAtoms::h1 ||
-        nameAtom == nsGkAtoms::h2 ||
-        nameAtom == nsGkAtoms::h3 ||
-        nameAtom == nsGkAtoms::h4 ||
-        nameAtom == nsGkAtoms::h5 ||
-        nameAtom == nsGkAtoms::h6 ||
-        nameAtom == nsGkAtoms::header ||
-        nameAtom == nsGkAtoms::main ||
-        nameAtom == nsGkAtoms::nav ||
-        nameAtom == nsGkAtoms::p ||
-        nameAtom == nsGkAtoms::section ||
-        nameAtom == nsGkAtoms::span)) {
+  if (!IsValidShadowHostName(nameAtom)) {
     aError.Throw(NS_ERROR_DOM_NOT_SUPPORTED_ERR);
     return nullptr;
   }
@@ -1212,6 +1220,30 @@ Element::AttachShadow(const ShadowRootInit& aInit, ErrorResult& aError)
   /**
    * 6. Return shadow.
    */
+  return shadowRoot.forget();
+}
+
+// https://html.spec.whatwg.org/#attr-template-shadowrootmode
+already_AddRefed<ShadowRoot>
+Element::AttachDeclarativeShadowRoot(const nsAString& aMode)
+{
+  // The parser reaches this for every <template> that carries a valid
+  // shadowrootmode, so an ineligible parent is normal, not an error.
+  if (!IsHTMLElement() || GetShadowRoot()) {
+    return nullptr;
+  }
+  if (!IsValidShadowHostName(NodeInfo()->NameAtom())) {
+    return nullptr;
+  }
+
+  ShadowRootInit init;
+  init.mMode = aMode.EqualsLiteral("closed") ? ShadowRootMode::Closed
+                                             : ShadowRootMode::Open;
+  ErrorResult rv;
+  RefPtr<ShadowRoot> shadowRoot = AttachShadow(init, rv);
+  if (rv.Failed()) {
+    return nullptr;
+  }
   return shadowRoot.forget();
 }
 

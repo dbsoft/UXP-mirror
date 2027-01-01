@@ -38,6 +38,7 @@ enum eHtml5TreeOperation
   eTreeOpAppendCommentToDocument,
   eTreeOpAppendDoctypeToDocument,
   eTreeOpGetDocumentFragmentForTemplate,
+  eTreeOpAttachShadowRootOrAppendTemplate,
   eTreeOpGetFosterParent,
   // Gecko-specific on-pop ops
   eTreeOpMarkAsBroken,
@@ -198,6 +199,10 @@ class nsHtml5TreeOperation {
                                             nsHtml5DocumentBuilder* aBuilder);
 
     static nsIContent* GetDocumentFragmentForTemplate(nsIContent* aNode);
+
+    static nsIContent* AttachShadowRootOrAppendTemplate(nsIContent* aTemplate,
+                                                        nsIContent* aParent,
+                                                        nsHtml5DocumentBuilder* aBuilder);
 
     static nsIContent* GetFosterParent(nsIContent* aTable, nsIContent* aStackParent);
 

@@ -5,6 +5,7 @@
 
 #include "mozilla/dom/HTMLTemplateElement.h"
 #include "mozilla/dom/HTMLTemplateElementBinding.h"
+#include "mozilla/dom/ShadowRoot.h"
 
 #include "nsGkAtoms.h"
 #include "nsStyleConsts.h"
@@ -48,11 +49,13 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED(HTMLTemplateElement,
     tmp->mContent->SetHost(nullptr);
     tmp->mContent = nullptr;
   }
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mDeclarativeShadowRoot)
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED(HTMLTemplateElement,
                                                   nsGenericHTMLElement)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mContent)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDeclarativeShadowRoot)
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 // QueryInterface implementation for HTMLTemplateElement
@@ -60,6 +63,13 @@ NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(HTMLTemplateElement)
 NS_INTERFACE_MAP_END_INHERITING(nsGenericHTMLElement)
 
 NS_IMPL_ELEMENT_CLONE(HTMLTemplateElement)
+
+void
+HTMLTemplateElement::SetDeclarativeShadowRoot(ShadowRoot* aShadowRoot)
+{
+  MOZ_ASSERT(!mDeclarativeShadowRoot);
+  mDeclarativeShadowRoot = aShadowRoot;
+}
 
 JSObject*
 HTMLTemplateElement::WrapNode(JSContext *aCx, JS::Handle<JSObject*> aGivenProto)

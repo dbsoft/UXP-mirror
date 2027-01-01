@@ -4003,9 +4003,27 @@ nsHtml5TreeBuilder::appendToCurrentNodeAndPushElement(nsHtml5ElementName* elemen
 {
   nsIContentHandle* currentNode = stack[currentPtr]->node;
   nsIContentHandle* elt = createElement(kNameSpaceID_XHTML, elementName->getName(), attributes, currentNode, htmlCreator(elementName->getHtmlCreator()));
-  appendElement(elt, currentNode);
   if (nsHtml5ElementName::ELT_TEMPLATE == elementName) {
-    elt = getDocumentFragmentForTemplate(elt);
+    // A template either becomes a declarative shadow root on its parent, or
+    // its contents fragment becomes the insertion parent.  Either way it is
+    // not appended as an ordinary child.
+    if (deepTreeSurrogateParent) {
+      elt = getDocumentFragmentForTemplate(elt);
+    } else if (mBuilder) {
+      elt = nsHtml5TreeOperation::AttachShadowRootOrAppendTemplate(
+        static_cast<nsIContent*>(elt),
+        static_cast<nsIContent*>(currentNode),
+        mBuilder);
+    } else {
+      nsHtml5TreeOperation* treeOp = mOpQueue.AppendElement();
+      NS_ASSERTION(treeOp, "Tree op allocation failed.");
+      nsIContentHandle* resultHandle = AllocateContentHandle();
+      treeOp->Init(eTreeOpAttachShadowRootOrAppendTemplate, elt, currentNode,
+                   resultHandle);
+      elt = resultHandle;
+    }
+  } else {
+    appendElement(elt, currentNode);
   }
   nsHtml5StackNode* node = new nsHtml5StackNode(elementName, elt);
   push(node);

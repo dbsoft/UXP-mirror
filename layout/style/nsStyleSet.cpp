@@ -1287,28 +1287,14 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
     (*aCollectorFunc)(mRuleProcessors[SheetType::SVGAttrAnimation], aData);
   nsRuleNode* lastSVGAttrAnimationRN = aRuleWalker->CurrentNode();
 
-  aRuleWalker->SetLevel(SheetType::Shadow, false, true);
-  OriginRuleState shadowState;
-  bool cutOffInheritance = false;
-  if (mShadowStyleManager && aElement) {
-    bool shadowCutOff = false;
-    mShadowStyleManager->WalkRules(
-      aCollectorFunc,
-      static_cast<ElementDependentRuleProcessorData*>(aData),
-      &shadowCutOff,
-      aRuleWalker,
-      &shadowState);
-    cutOffInheritance = cutOffInheritance || shadowCutOff;
-  }
-  // A level that filed nothing leaves no rule node behind, and AddImportant
-  // walks from a level's last node to the previous level's, so without a
-  // node here the walk would run on to the root and re-add everything above.
-  // Where nothing was filed the walker is still on the SVG attribute node,
-  // which is exactly the boundary the level below Shadow needs.
-  shadowState.mLastRN = aRuleWalker->CurrentNode();
+  // The encapsulation boundary cuts the Doc origin off for elements inside a
+  // shadow tree.  Whether the element is inside one is known before any walk,
+  // and the Doc origin is filed below the Shadow origin, so it has to be
+  // answered here rather than from the shadow walk further down.
+  bool cutOffInheritance =
+    aElement && aElement->GetContainingShadow();
 
-  // Binding sheets are document-level and file at the Doc level, not at the
-  // Shadow level the walk above left the walker on.
+  // Binding sheets are document-level and file at the Doc level.
   aRuleWalker->SetLevel(SheetType::Doc, false, true);
   OriginRuleState docState;
   if (mBindingManager && aElement) {
@@ -1348,6 +1334,25 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
                      SheetType::Doc,
                      skipUserStyles || cutOffInheritance); // NOTE: different
 
+  // Shadow rules file above the document's normal rules and below its
+  // !important ones, per tree-of-trees ordering.
+  aRuleWalker->SetLevel(SheetType::Shadow, false, true);
+  OriginRuleState shadowState;
+  if (mShadowStyleManager && aElement) {
+    bool shadowCutOff = false;
+    mShadowStyleManager->WalkRules(
+      aCollectorFunc,
+      static_cast<ElementDependentRuleProcessorData*>(aData),
+      &shadowCutOff,
+      aRuleWalker,
+      &shadowState);
+    cutOffInheritance = cutOffInheritance || shadowCutOff;
+  }
+  // A level that filed nothing leaves no rule node behind, and AddImportant
+  // walks from a level's last node to the previous level's, so without a
+  // node here the walk would run on to the root and re-add everything above.
+  shadowState.mLastRN = aRuleWalker->CurrentNode();
+
   OriginRuleState scopedState;
   scopedState.FileScopedRules(mScopedDocSheetRuleProcessors,
                               aCollectorFunc,
@@ -1380,13 +1385,13 @@ nsStyleSet::FileRules(nsIStyleRuleProcessor::EnumFunc aCollectorFunc,
   aRuleWalker->SetLevel(SheetType::Animation, false, false);
   (*aCollectorFunc)(mRuleProcessors[SheetType::Animation], aData);
 
-  scopedState.AddImportant(this, SheetType::ScopedDoc, docState.mLastRN,
+  scopedState.AddImportant(this, SheetType::ScopedDoc, shadowState.mLastRN,
                            aRuleWalker, false);
-  docState.AddImportant(this, SheetType::Doc, shadowState.mLastRN,
+  docState.AddImportant(this, SheetType::Doc, lastSVGAttrAnimationRN,
                         aRuleWalker);
   styleAttrState.AddImportant(this, SheetType::StyleAttr, scopedState.mLastRN,
                               aRuleWalker, false);
-  shadowState.AddImportant(this, SheetType::Shadow, lastSVGAttrAnimationRN,
+  shadowState.AddImportant(this, SheetType::Shadow, docState.mLastRN,
                            aRuleWalker);
   overrideState.AddImportant(this, SheetType::Override, shadowState.mLastRN,
                              aRuleWalker, false);

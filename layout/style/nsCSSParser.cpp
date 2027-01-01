@@ -7966,6 +7966,22 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
     }
   }
 
+  // :host(), :host-context() and ::slotted() match an element that is not in
+  // the tree the sheet belongs to: the host is the shadow tree's parent, and
+  // the slotted element is in the host's light tree.  In the usual form the
+  // compound before the pseudo-class has no type selector, so
+  // ParseTypeOrUniversalSelector's trailing else branch stamps it with the
+  // sheet's default namespace and SelectorMatches then rejects the element
+  // before the pseudo-class runs.  Clear the stamp unless a prefix was
+  // written, which SEL_MASK_NSPACE records; an explicit prefix survives, and
+  // the argument keeps the default namespace as usual.
+  if (!(aDataMask & SEL_MASK_NSPACE) &&
+      (pseudoClassType == CSSPseudoClassType::host ||
+       pseudoClassType == CSSPseudoClassType::hostContext ||
+       pseudoClassType == CSSPseudoClassType::slotted)) {
+    aSelector.SetNameSpace(kNameSpaceID_Unknown);
+  }
+
   isTreePseudo = (pseudoElementType == CSSPseudoElementType::XULTree);
   // If a tree pseudo-element is using the function syntax, it will
   // get isTree set here and will pass the check below that only
@@ -8088,6 +8104,21 @@ CSSParserImpl::ParsePseudoSelector(int32_t&              aDataMask,
         SkipUntil(')');
       }
       return eSelectorParsingStatus_Continue;
+    }
+
+    // The host element lives outside the shadow tree, so the default namespace
+    // of the shadow sheet must not gate the outer compound: ParseSelector will
+    // otherwise have stamped it on via SetDefaultNamespaceOnSelector, and the
+    // namespace check in SelectorMatches rejects the host before the
+    // pseudo-class is ever examined.  Only an argument's own namespace
+    // constrains the match, so a bare :host matches any host regardless of
+    // namespace.  This sits above the split below so that both the bare and
+    // the functional forms are covered; an explicitly written prefix is left
+    // alone.
+    if ((pseudoClassType == CSSPseudoClassType::host ||
+         pseudoClassType == CSSPseudoClassType::hostContext) &&
+        !(aDataMask & SEL_MASK_NSPACE)) {
+      aSelector.SetNameSpace(kNameSpaceID_Unknown);
     }
 
     if (eCSSToken_Function == mToken.mType) {
@@ -8593,6 +8624,17 @@ CSSParserImpl::ParsePseudoClassWithSelectorListArg(nsCSSSelector& aSelector,
 {
   bool isSingleSelector =
     nsCSSPseudoClasses::HasSingleSelectorArg(aType);
+
+  // The argument of :not() is matched against the same element as the
+  // compound holding it, and the arguments of :host() and :host-context()
+  // describe the host and its flattened ancestors.  None of those live in the
+  // tree a default @namespace applies to, so their argument compounds must not
+  // be stamped with it.  A prefix written inside the argument still applies.
+  if (aType == CSSPseudoClassType::negation ||
+      aType == CSSPseudoClassType::host ||
+      aType == CSSPseudoClassType::hostContext) {
+    aFlags |= SelectorParsingFlags::eInheritNamespace;
+  }
 
   if (aType == CSSPseudoClassType::has) {
     // :has() takes an unforgiving <relative-selector-list>, cannot be nested,

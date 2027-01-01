@@ -473,6 +473,53 @@ RuleHash::AppendRule(const RuleSelectorPair& aRuleInfo)
   PR_BEGIN_MACRO PR_END_MACRO
 #endif
 
+// Returns whether aSelector, or any selector nested in one of the selector-list
+// arguments or negations of its compounds, uses the pseudo-class aType.  The
+// matches-any pseudo-classes carry a whole selector list, so a scan that only
+// looks at a compound's own pseudo-class list misses everything inside them.
+static bool
+SelectorListContainsPseudoClass(nsCSSSelector* aSelector,
+                                CSSPseudoClassType aType)
+{
+  for (nsCSSSelector* selector = aSelector; selector;
+       selector = selector->mNext) {
+    for (nsPseudoClassList* pseudoClass = selector->mPseudoClassList;
+         pseudoClass;
+         pseudoClass = pseudoClass->mNext) {
+      if (pseudoClass->mType == aType) {
+        return true;
+      }
+      switch (pseudoClass->mType) {
+        case CSSPseudoClassType::is:
+        case CSSPseudoClassType::where:
+        case CSSPseudoClassType::matches:
+        case CSSPseudoClassType::any:
+        case CSSPseudoClassType::mozAny:
+        case CSSPseudoClassType::mozAnyPrivate:
+          for (nsCSSSelectorList* list = pseudoClass->u.mSelectorList;
+               list;
+               list = list->mNext) {
+            if (SelectorListContainsPseudoClass(list->mSelectors, aType)) {
+              return true;
+            }
+          }
+          break;
+        default:
+          break;
+      }
+    }
+
+    for (nsCSSSelector* negation = selector->mNegations;
+         negation;
+         negation = negation->mNegations) {
+      if (SelectorListContainsPseudoClass(negation, aType)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static inline bool
 LookForTargetPseudo(nsCSSSelector* aSelector,
                     TreeMatchContext* aMatchContext,
@@ -487,19 +534,22 @@ LookForTargetPseudo(nsCSSSelector* aSelector,
       aSelector = aSelector->mNext;
     }
 
-    for (nsPseudoClassList* pseudoClass = aSelector->mPseudoClassList;
-         pseudoClass;
-         pseudoClass = pseudoClass->mNext) {
-      if (pseudoClass->mType == CSSPseudoClassType::host ||
-          pseudoClass->mType == CSSPseudoClassType::hostContext) {
-        if (possibleChange) {
-          // :host-context will walk ancestors looking for a match of a
-          // compound selector, thus any changes to ancestors may require
-          // restyling the subtree.
-          *possibleChange |= eRestyle_Subtree;
-        }
-        return true;
+    // :host and :host-context may sit inside a selector-list argument of the
+    // subject compound, as in :is(:host, .nope), so the search has to look
+    // through those arguments rather than at the compound's own list alone.
+    bool hasHost =
+      SelectorListContainsPseudoClass(aSelector, CSSPseudoClassType::host);
+    bool hasHostContext =
+      SelectorListContainsPseudoClass(aSelector,
+                                      CSSPseudoClassType::hostContext);
+    if (hasHost || hasHostContext) {
+      if (possibleChange && hasHostContext) {
+        // :host-context will walk ancestors looking for a match of a
+        // compound selector, thus any changes to ancestors may require
+        // restyling the subtree.
+        *possibleChange |= eRestyle_Subtree;
       }
+      return true;
     }
     return false;
   } else if (aMatchContext->mRestrictToSlottedPseudo) {

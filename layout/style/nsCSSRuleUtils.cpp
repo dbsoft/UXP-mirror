@@ -629,25 +629,97 @@ nsCSSRuleUtils::StateSelectorMatches(Element* aElement,
   return true;
 }
 
-// Returns whether aSelector can match featureless elements.
+// Returns whether aSelector, a compound selector, is allowed to match a
+// featureless element.  A compound selector may only match a featureless
+// element if every simple selector in it is one a featureless element is
+// allowed to match: :host, :host-context(), :defined, and the logical
+// combination pseudo-classes whose own argument is allowed.  A type selector,
+// an id, a class, an attribute or a state pseudo-class rules the whole
+// compound out, which is why div:host and :host:not(:hover) never match a
+// host, while :host(:hover) does.
+// https://drafts.csswg.org/selectors/#featureless
 /* static */ bool
 nsCSSRuleUtils::CanMatchFeaturelessElement(nsCSSSelector* aSelector)
 {
-  if (aSelector->HasFeatureSelectors()) {
+  // An explicit universal selector is satisfied by every element, so it can
+  // never block featureless matching.  It has to stay allowed: the internal
+  // anchor compound of a relative selector inside :has() is a bare universal,
+  // and it is reached as the ancestor of the :has() argument when the anchor
+  // is a shadow host.
+  if (aSelector->mLowercaseTag || aSelector->mCasedTag || aSelector->mIDList ||
+      aSelector->mClassList || aSelector->mAttrList) {
     return false;
   }
 
   for (nsPseudoClassList* pseudoClass = aSelector->mPseudoClassList;
        pseudoClass;
        pseudoClass = pseudoClass->mNext) {
-    if (pseudoClass->mType == CSSPseudoClassType::host ||
-        pseudoClass->mType == CSSPseudoClassType::hostContext ||
-        pseudoClass->mType == CSSPseudoClassType::defined) {
-      return true;
+    switch (pseudoClass->mType) {
+      case CSSPseudoClassType::host:
+      case CSSPseudoClassType::hostContext:
+      case CSSPseudoClassType::defined:
+      // A hybrid pseudo-element stays in the same compound, so it has to keep
+      // the compound alive for :host::slotted(...).
+      case CSSPseudoClassType::slotted:
+      // :has() is evaluated against the real element and neither helps nor
+      // hinders featureless matching.
+      case CSSPseudoClassType::has:
+      // The synthetic anchor compound of a relative selector inside :has().
+      // It is matched against the :has() anchor, which is the host here, and
+      // the :mozHasRelativeAnchor case in SelectorMatches does the real check.
+      case CSSPseudoClassType::mozHasRelativeAnchor:
+        break;
+
+      case CSSPseudoClassType::is:
+      case CSSPseudoClassType::where:
+      case CSSPseudoClassType::matches:
+      case CSSPseudoClassType::any:
+      case CSSPseudoClassType::mozAny:
+      case CSSPseudoClassType::mozAnyPrivate: {
+        // A matches-any list survives as long as one of its subjects does.
+        bool allowed = false;
+        for (nsCSSSelectorList* list = pseudoClass->u.mSelectorList;
+             list && !allowed;
+             list = list->mNext) {
+          allowed = CanMatchFeaturelessElement(list->mSelectors);
+          {
+            nsCSSSelector* subj = list->mSelectors;
+            nsAutoCString tagName("<none>");
+            if (subj && subj->mLowercaseTag) {
+              subj->mLowercaseTag->ToUTF8String(tagName);
+            }
+            nsAutoCString pcTypes;
+            for (nsPseudoClassList* p = subj ? subj->mPseudoClassList
+                                             : nullptr;
+                 p; p = p->mNext) {
+              pcTypes.AppendInt(int(p->mType));
+              pcTypes.Append(' ');
+            }
+          }
+        }
+        if (!allowed) {
+          return false;
+        }
+      } break;
+
+      default:
+        return false;
     }
   }
 
-  return false;
+  // :not() is stored in mNegations rather than in mPseudoClassList, so a walk
+  // over the pseudo-class list alone never sees it.  The negation is allowed
+  // exactly when its argument is; whether the argument actually matched is
+  // decided later, by the negation loop at the end of SelectorMatches.
+  for (nsCSSSelector* negation = aSelector->mNegations;
+       negation;
+       negation = negation->mNegations) {
+    if (!CanMatchFeaturelessElement(negation)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 // |aDependence| has two functions:
@@ -1777,10 +1849,10 @@ matchesSubtree(nsIContent* aRoot,
 // For a chain of child combinators, only the final depth can match. Do not
 // descend into deeper subtrees, even when the rightmost compound is absent.
 static bool
-MatchesAtDepth(Element* aAnchor, uint32_t aDepth,
+MatchesAtDepth(nsIContent* aRoot, uint32_t aDepth,
                nsCSSSelectorList* aRelative, TreeMatchContext& aContext)
 {
-  Element* candidate = aAnchor->GetFirstElementChild();
+  Element* candidate = aRoot->GetFirstElementChild();
   uint32_t depth = 1;
   while (candidate) {
     if (depth == aDepth) {
@@ -1794,7 +1866,9 @@ MatchesAtDepth(Element* aAnchor, uint32_t aDepth,
     }
     while (!candidate->GetNextElementSibling()) {
       candidate = candidate->GetParentElement();
-      if (candidate == aAnchor) {
+      // A shadow root is not an element, so the top-level children of the
+      // descent root report no parent element; both ends terminate here.
+      if (!candidate || candidate == aRoot) {
         return false;
       }
       --depth;
@@ -1812,6 +1886,25 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
   AutoRestore<Element*> relativeAnchorRestorer(
     aTreeMatchContext.mRelativeSelectorAnchor);
   aTreeMatchContext.mRelativeSelectorAnchor = aAnchor;
+
+  // Within a shadow tree a compound-level :has() descends the shadow tree,
+  // not the light tree; the anchor is only the element the leftmost compound
+  // is matched against.  :host:has(section) looks inside the shadow, while
+  // :host(:has(section)) matches its argument against the host in the outer
+  // tree.  https://github.com/w3c/csswg-drafts/issues/10693
+  nsIContent* descentRoot = aAnchor;
+  // The anchor is the scoped root, so the sheet being matched is that host's
+  // own shadow.  A compound-level :has() descends the shadow tree, not the
+  // light tree; the anchor is only what the leftmost compound is matched
+  // against.  This holds in the host walk and equally in the ordinary
+  // shadow-sheet walk, where the host is reached as an ancestor compound of a
+  // subject inside the shadow, e.g. :host:has(section) div.
+  // https://github.com/w3c/csswg-drafts/issues/10693
+  if (aTreeMatchContext.mScopedRoot == aAnchor) {
+    if (ShadowRoot* shadow = aAnchor->GetShadowRoot()) {
+      descentRoot = shadow;
+    }
+  }
 
   for (nsCSSSelectorList* relative = aList;
        relative;
@@ -1839,7 +1932,8 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
       ++childDepth;
     }
     if (onlyChildren) {
-      if (MatchesAtDepth(aAnchor, childDepth, relative, aTreeMatchContext)) {
+      if (MatchesAtDepth(descentRoot, childDepth, relative,
+                         aTreeMatchContext)) {
         return true;
       }
       continue;
@@ -1883,7 +1977,7 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
           }
         }
         Element* candidate = combinator == '>'
-          ? aAnchor->GetFirstElementChild()
+          ? descentRoot->GetFirstElementChild()
           : aAnchor->GetNextElementSibling();
         for (; candidate; candidate = candidate->GetNextElementSibling()) {
           if (matchesCandidate(candidate, relative, aTreeMatchContext)) {
@@ -1947,9 +2041,11 @@ RelativeSelectorListMatchesUncached(Element* aAnchor,
                           aTreeMatchContext.mCompatMode != eCompatibility_NavQuirks)
                          ? subject->mIDList->mAtom.get() : nullptr;
         bool reqClass = subject->mClassList != nullptr;
-        for (nsIContent* node = aAnchor->GetFirstChild();
+        // Walk the descent root's subtree; for a shadow root that stops at
+        // the shadow root rather than running on into the document.
+        for (nsIContent* node = descentRoot->GetFirstChild();
              node;
-             node = node->GetNextNode(aAnchor)) {
+             node = node->GetNextNode(descentRoot)) {
           if (!node->IsElement()) {
             continue;
           }
